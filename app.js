@@ -6241,7 +6241,6 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     host.addEventListener("change", () => scheduleRollAutosave());
   });
 
-  renderPresetSelect();
   updateHistoryUI();
 
   // 照片列表拖拽排序：先固化当前显示顺序，再切到自定义模式
@@ -8099,6 +8098,8 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
   });
 
   applyUiLang();
+  renderPresetSelect();
+  updateHistoryUI();
 
 
   // ---- 百度网盘集成 ----
