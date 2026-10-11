@@ -1884,8 +1884,9 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
       return;
     }
     if (state.lightTable.active) exitLightTable({ restoreFocus: false });
+    pushHistory("清空全部照片");
     state.reprocessGeneration += 1;
-    state.items.forEach(releaseItem);
+    state.items.forEach(scheduleRelease);   // 延迟释放：可整体撤销恢复
     state.items = [];
     state.frameSelectionMode = false;
     clearFrameSelection({ redraw: false });
@@ -2386,6 +2387,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
 
   // 拖拽落点：先固化当前显示顺序并切到自定义模式，再移动
   function moveItemToIndex(itemId, dropIndex) {
+    pushHistory("调整照片顺序");
     solidifyCustomOrder();
     const fromIndex = state.items.findIndex((item) => item.id === itemId);
     if (fromIndex < 0) return;
@@ -5603,8 +5605,648 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     });
   }
 
+  /* ===== 撤销 / 重做（照片集合的结构性操作） =====
+     快照保存 items 数组（元素引用共享，保持对象身份以复用位图/缩略图缓存）；
+     删除的照片延迟释放（45 秒回收期），期间可安全撤销。 */
+  const HISTORY_LIMIT = 40;
+  const historyUndoStack = [];
+  const historyRedoStack = [];
+  const pendingReleases = [];
+
+  function scheduleRelease(item) {
+    const entry = { item, timer: 0 };
+    entry.timer = window.setTimeout(() => {
+      const index = pendingReleases.indexOf(entry);
+      if (index >= 0) {
+        pendingReleases.splice(index, 1);
+        releaseItem(item);
+      }
+    }, 45000);
+    pendingReleases.push(entry);
+  }
+
+  function cancelRelease(item) {
+    for (let i = pendingReleases.length - 1; i >= 0; i -= 1) {
+      if (pendingReleases[i].item === item) {
+        window.clearTimeout(pendingReleases[i].timer);
+        pendingReleases.splice(i, 1);
+      }
+    }
+  }
+
+  function captureSnapshot() {
+    return { refs: state.items.slice(), sortMode: state.sortMode };
+  }
+
+  function restoreSnapshot(snap) {
+    snap.refs.forEach(cancelRelease);   // 撤销删除：取消延迟释放
+    state.items = snap.refs.slice();
+    setSortMode(snap.sortMode);
+    state.reprocessGeneration += 1;
+    normalizeBackgroundSelection();
+    updateBackgroundControls();
+    render();
+    renderPhotoList();
+  }
+
+  const undoButton = document.getElementById("undoButton");
+  const redoButton = document.getElementById("redoButton");
+  const historyLabel = document.getElementById("historyLabel");
+
+  function updateHistoryUI() {
+    if (undoButton) {
+      undoButton.disabled = historyUndoStack.length === 0;
+      undoButton.title = historyUndoStack.length
+        ? `撤销：${historyUndoStack[historyUndoStack.length - 1].label}（Ctrl+Z）`
+        : "撤销（Ctrl+Z）";
+    }
+    if (redoButton) {
+      redoButton.disabled = historyRedoStack.length === 0;
+      redoButton.title = historyRedoStack.length
+        ? `重做：${historyRedoStack[historyRedoStack.length - 1].label}（Ctrl+Shift+Z）`
+        : "重做（Ctrl+Shift+Z）";
+    }
+  }
+
+  function pushHistory(label) {
+    historyUndoStack.push({ label, snap: captureSnapshot() });
+    if (historyUndoStack.length > HISTORY_LIMIT) historyUndoStack.shift();
+    historyRedoStack.length = 0;
+    if (historyLabel) historyLabel.textContent = label;
+    updateHistoryUI();
+    scheduleRollAutosave();
+  }
+
+  function undo() {
+    if (!historyUndoStack.length) return;
+    const entry = historyUndoStack.pop();
+    historyRedoStack.push({ label: entry.label, snap: captureSnapshot() });
+    restoreSnapshot(entry.snap);
+    if (historyLabel) historyLabel.textContent = `已撤销：${entry.label}`;
+    updateHistoryUI();
+  }
+
+  function redo() {
+    if (!historyRedoStack.length) return;
+    const entry = historyRedoStack.pop();
+    historyUndoStack.push({ label: entry.label, snap: captureSnapshot() });
+    restoreSnapshot(entry.snap);
+    if (historyLabel) historyLabel.textContent = `已重做：${entry.label}`;
+    updateHistoryUI();
+  }
+
+  if (undoButton) undoButton.addEventListener("click", undo);
+  if (redoButton) redoButton.addEventListener("click", redo);
+
+  document.addEventListener("keydown", (event) => {
+    const mod = event.ctrlKey || event.metaKey;
+    if (!mod) return;
+    const key = event.key.toLowerCase();
+    if (key === "z" && !event.shiftKey) {
+      event.preventDefault();
+      undo();
+    } else if ((key === "z" && event.shiftKey) || key === "y") {
+      event.preventDefault();
+      redo();
+    }
+  });
+
+  /* ===== 排版预设（画幅 / 列数 / 片头方向 / 背景 / 信息区块等） ===== */
+  const PRESET_KEY = "haidai-presets";
+  const PRESET_SCOPE = ["sourcePanel", "appearancePanel", "advancedPanel"];
+  const presetSelect = document.getElementById("presetSelect");
+  const presetNameInput = document.getElementById("presetName");
+  const presetHint = document.getElementById("presetHint");
+
+  function loadPresets() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(PRESET_KEY) || "[]");
+      return Array.isArray(raw) ? raw.filter((p) => p && p.name && p.data) : [];
+    } catch (error) {
+      return [];
+    }
+  }
+
+  function savePresets(list) {
+    try {
+      localStorage.setItem(PRESET_KEY, JSON.stringify(list));
+    } catch (error) {
+      showNotice("预设保存失败（浏览器存储不可用）");
+    }
+  }
+
+  function renderPresetSelect() {
+    if (!presetSelect) return;
+    const list = loadPresets();
+    const current = presetSelect.value;
+    presetSelect.innerHTML = "";
+    const empty = document.createElement("option");
+    empty.value = "";
+    empty.textContent = list.length ? t("preset.select") : t("preset.empty");
+    presetSelect.appendChild(empty);
+    list.forEach((p) => {
+      const option = document.createElement("option");
+      option.value = p.name;
+      option.textContent = p.name;
+      presetSelect.appendChild(option);
+    });
+    if (list.some((p) => p.name === current)) presetSelect.value = current;
+  }
+
+  function collectPresetData() {
+    const data = {};
+    PRESET_SCOPE.forEach((panelId) => {
+      const host = document.getElementById(panelId);
+      if (!host) return;
+      host.querySelectorAll("select, input").forEach((el) => {
+        if (el.type === "search" || el.type === "file") return;
+        if (el.type === "radio") {
+          if (el.checked) data[`radio:${el.name}`] = el.value;
+          return;
+        }
+        if (!el.id) return;
+        data[el.id] = el.type === "checkbox" ? el.checked : el.value;
+      });
+    });
+    return data;
+  }
+
+  function applyPresetData(data) {
+    let applied = 0;
+    Object.keys(data).forEach((key) => {
+      if (key.startsWith("radio:")) {
+        const name = key.slice(6);
+        const el = document.querySelector(`input[name="${name}"][value="${data[key]}"]`);
+        if (el && !el.disabled) {
+          el.checked = true;
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+          applied += 1;
+        }
+        return;
+      }
+      const el = document.getElementById(key);
+      if (!el || el.type === "file") return;
+      if (el.type === "checkbox") {
+        if (el.checked !== Boolean(data[key])) {
+          el.checked = Boolean(data[key]);
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+          applied += 1;
+        }
+      } else if (String(el.value) !== String(data[key])) {
+        el.value = data[key];
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+        applied += 1;
+      }
+    });
+    scheduleRender();
+    return applied;
+  }
+
+  document.getElementById("presetSave")?.addEventListener("click", () => {
+    const name = (presetNameInput.value || "").trim();
+    if (!name) {
+      showNotice("请先填写预设名称");
+      presetNameInput.focus();
+      return;
+    }
+    const list = loadPresets();
+    const data = collectPresetData();
+    const existing = list.findIndex((p) => p.name === name);
+    if (existing >= 0) {
+      list[existing] = { name, data, updatedAt: new Date().toISOString() };
+    } else {
+      list.push({ name, data, createdAt: new Date().toISOString() });
+    }
+    savePresets(list);
+    renderPresetSelect();
+    presetSelect.value = name;
+    presetNameInput.value = "";
+    if (presetHint) presetHint.textContent = `已保存预设「${name}」（${Object.keys(data).length} 项设置）`;
+    showNotice(`排版预设「${name}」已保存`);
+  });
+
+  document.getElementById("presetApply")?.addEventListener("click", () => {
+    const name = presetSelect.value;
+    if (!name) {
+      showNotice("请先选择一个预设");
+      return;
+    }
+    const preset = loadPresets().find((p) => p.name === name);
+    if (!preset) return;
+    const applied = applyPresetData(preset.data);
+    if (presetHint) presetHint.textContent = `已应用「${name}」（更新 ${applied} 项设置）`;
+    showNotice(`已应用排版预设「${name}」`);
+  });
+
+  document.getElementById("presetDelete")?.addEventListener("click", () => {
+    const name = presetSelect.value;
+    if (!name) return;
+    if (!window.confirm(`删除预设「${name}」？`)) return;
+    savePresets(loadPresets().filter((p) => p.name !== name));
+    renderPresetSelect();
+    if (presetHint) presetHint.textContent = `已删除预设「${name}」`;
+  });
+
+  document.getElementById("presetExportBtn")?.addEventListener("click", () => {
+    const name = presetSelect.value;
+    const list = loadPresets();
+    const payload = name ? list.filter((p) => p.name === name) : list;
+    if (!payload.length) {
+      showNotice(name ? "预设不存在" : "暂无预设可导出");
+      return;
+    }
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = name ? `film-preset-${name}.json` : "film-presets.json";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  });
+
+  const presetImportFile = document.getElementById("presetImportFile");
+  document.getElementById("presetImportBtn")?.addEventListener("click", () => presetImportFile?.click());
+  presetImportFile?.addEventListener("change", async () => {
+    const file = presetImportFile.files?.[0];
+    presetImportFile.value = "";
+    if (!file) return;
+    try {
+      const imported = JSON.parse(await file.text());
+      const incoming = (Array.isArray(imported) ? imported : [imported]).filter((p) => p && p.name && p.data);
+      if (!incoming.length) throw new Error("格式不正确");
+      const list = loadPresets();
+      incoming.forEach((p) => {
+        const index = list.findIndex((item) => item.name === p.name);
+        if (index >= 0) list[index] = p;
+        else list.push(p);
+      });
+      savePresets(list);
+      renderPresetSelect();
+      if (presetHint) presetHint.textContent = `已导入 ${incoming.length} 个预设`;
+      showNotice(`已导入 ${incoming.length} 个排版预设`);
+    } catch (error) {
+      showNotice(`导入失败：${error.message}`);
+    }
+  });
+
+  /* ===== 胶卷会话（IndexedDB：照片原始文件 + 排版配置，本浏览器保存） ===== */
+  const ROLL_DB_NAME = "haidai-rolls";
+  const ROLL_ACTIVE_KEY = "haidai-active-roll";
+  let rollDb = null;
+  let activeRollId = null;
+  let rollAutosaveTimer = 0;
+
+  (function initRollDb() {
+    try {
+      const request = indexedDB.open(ROLL_DB_NAME, 1);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains("rolls")) db.createObjectStore("rolls", { keyPath: "id" });
+        if (!db.objectStoreNames.contains("blobs")) db.createObjectStore("blobs", { keyPath: "key" });
+      };
+      request.onsuccess = () => {
+        rollDb = request.result;
+        restoreActiveRollHint();
+      };
+      request.onerror = () => { rollDb = null; };
+    } catch (error) {
+      rollDb = null;
+    }
+  })();
+
+  function rollStore(name, mode) {
+    return rollDb.transaction(name, mode).objectStore(name);
+  }
+
+  function rollAll() {
+    return new Promise((resolve) => {
+      if (!rollDb) return resolve([]);
+      try {
+        const request = rollStore("rolls", "readonly").getAll();
+        request.onsuccess = () => resolve(request.result || []);
+        request.onerror = () => resolve([]);
+      } catch (error) {
+        resolve([]);
+      }
+    });
+  }
+
+  function rollGet(id) {
+    return new Promise((resolve) => {
+      if (!rollDb || !id) return resolve(null);
+      try {
+        const request = rollStore("rolls", "readonly").get(id);
+        request.onsuccess = () => resolve(request.result || null);
+        request.onerror = () => resolve(null);
+      } catch (error) {
+        resolve(null);
+      }
+    });
+  }
+
+  function rollPut(record) {
+    return new Promise((resolve) => {
+      if (!rollDb) return resolve(false);
+      try {
+        rollStore("rolls", "readwrite").put(record);
+        resolve(true);
+      } catch (error) {
+        resolve(false);
+      }
+    });
+  }
+
+  function rollDelete(id) {
+    return new Promise((resolve) => {
+      if (!rollDb || !id) return resolve(false);
+      try {
+        rollDb.transaction("rolls", "readwrite").objectStore("rolls").delete(id);
+        const blobs = rollStore("blobs", "readwrite");
+        const request = blobs.openCursor();
+        request.onsuccess = () => {
+          const cursor = request.result;
+          if (!cursor) return;
+          if (String(cursor.key).startsWith(id + ":")) cursor.delete();
+          cursor.continue();
+        };
+        resolve(true);
+      } catch (error) {
+        resolve(false);
+      }
+    });
+  }
+
+  function rollPutBlob(key, blob) {
+    return new Promise((resolve) => {
+      if (!rollDb) return resolve(false);
+      try {
+        rollStore("blobs", "readwrite").put({ key, blob });
+        resolve(true);
+      } catch (error) {
+        resolve(false);
+      }
+    });
+  }
+
+  function rollGetBlob(key) {
+    return new Promise((resolve) => {
+      if (!rollDb) return resolve(null);
+      try {
+        const request = rollStore("blobs", "readonly").get(key);
+        request.onsuccess = () => resolve(request.result ? request.result.blob : null);
+        request.onerror = () => resolve(null);
+      } catch (error) {
+        resolve(null);
+      }
+    });
+  }
+
+  // 保存当前工作区到指定胶卷（或新建）
+  async function saveRollTo(id, name) {
+    if (!rollDb) {
+      showNotice("浏览器存储不可用，无法保存胶卷");
+      return false;
+    }
+    const rollId = id || ("roll-" + Date.now().toString(36));
+    const photos = [];
+    for (const item of state.items) {
+      if (!item.file) continue;
+      const key = `${rollId}:${item.id}`;
+      await rollPutBlob(key, item.file);
+      photos.push({
+        key,
+        id: item.id,
+        name: item.name,
+        modified: item.modified || 0,
+        type: item.file.type || "",
+        fileName: item.file.name || item.name,
+      });
+    }
+    const record = {
+      id: rollId,
+      name: name || "未命名胶卷",
+      updatedAt: new Date().toISOString(),
+      photoCount: photos.length,
+      photos,
+      config: collectPresetData(),
+      sortMode: state.sortMode,
+      reverseSort: reverseSort.checked,
+    };
+    const ok = await rollPut(record);
+    if (ok) {
+      activeRollId = rollId;
+      try { localStorage.setItem(ROLL_ACTIVE_KEY, rollId); } catch (error) { /* 忽略 */ }
+      updateRollIndicator(record);
+    }
+    return ok;
+  }
+
+  function scheduleRollAutosave() {
+    if (!rollDb) return;
+    window.clearTimeout(rollAutosaveTimer);
+    rollAutosaveTimer = window.setTimeout(async () => {
+      if (!activeRollId) return;
+      const current = await rollGet(activeRollId);
+      if (!current) return;
+      await saveRollTo(activeRollId, current.name);
+    }, 1800);
+  }
+
+  function updateRollIndicator(record) {
+    const el = document.getElementById("rollCurrent");
+    if (!el) return;
+    if (!record) {
+      el.textContent = t("roll.currentNone");
+      return;
+    }
+    el.textContent = `当前：${record.name} · ${record.photoCount} 张`;
+    el.title = `更新于 ${String(record.updatedAt || "").slice(0, 16).replace("T", " ")}`;
+  }
+
+  async function restoreActiveRollHint() {
+    let stored = null;
+    try { stored = localStorage.getItem(ROLL_ACTIVE_KEY); } catch (error) { /* 忽略 */ }
+    if (!stored) return;
+    const record = await rollGet(stored);
+    if (record) {
+      activeRollId = record.id;
+      updateRollIndicator(record);
+    }
+  }
+
+  async function openRoll(id) {
+    const record = await rollGet(id);
+    if (!record) {
+      showNotice("胶卷不存在");
+      return;
+    }
+    if (state.isExporting) {
+      showNotice("请先取消当前导出，再切换胶卷");
+      return;
+    }
+    const files = [];
+    for (const photo of record.photos || []) {
+      const blob = await rollGetBlob(photo.key);
+      if (!blob) continue;
+      const ext = photo.fileName && photo.fileName.includes(".") ? photo.fileName : `${photo.name || photo.id}.jpg`;
+      files.push(new File([blob], ext, { type: photo.type || "image/jpeg", lastModified: photo.modified || Date.now() }));
+    }
+    if (!files.length) {
+      showNotice("该胶卷没有可恢复的照片");
+      return;
+    }
+    // 先清空当前工作区（走延迟释放，仍可撤销）
+    state.items.forEach(scheduleRelease);
+    state.items = [];
+    state.reprocessGeneration += 1;
+    state.frameSelectionMode = false;
+    clearFrameSelection({ redraw: false });
+    normalizeBackgroundSelection();
+    updateBackgroundControls();
+    render();
+    renderPhotoList();
+
+    activeRollId = record.id;
+    try { localStorage.setItem(ROLL_ACTIVE_KEY, record.id); } catch (error) { /* 忽略 */ }
+    if (record.config) applyPresetData(record.config);
+    if (record.sortMode) setSortMode(record.sortMode);
+    if (typeof record.reverseSort === "boolean") {
+      reverseSort.checked = record.reverseSort;
+      reverseSort.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    updateRollIndicator(record);
+    closeRollModal();
+    await loadFiles(files, null);
+    showNotice(`已打开胶卷「${record.name}」（${files.length} 张）`);
+  }
+
+  const rollModal = document.getElementById("rollModal");
+  const rollListEl = document.getElementById("rollList");
+  const rollStatusEl = document.getElementById("rollStatus");
+  const rollNewNameInput = document.getElementById("rollNewName");
+
+  function closeRollModal() {
+    if (rollModal) rollModal.hidden = true;
+  }
+
+  async function renderRollList() {
+    if (!rollListEl) return;
+    const rolls = (await rollAll()).sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
+    rollListEl.innerHTML = "";
+    if (!rolls.length) {
+      const empty = document.createElement("li");
+      empty.className = "roll-item";
+      empty.textContent = "还没有保存的胶卷";
+      rollListEl.appendChild(empty);
+      if (rollStatusEl) rollStatusEl.textContent = "";
+      return;
+    }
+    rolls.forEach((record) => {
+      const li = document.createElement("li");
+      li.className = "roll-item" + (record.id === activeRollId ? " is-active" : "");
+      const name = document.createElement("span");
+      name.className = "roll-name";
+      name.textContent = record.name;
+      name.title = record.name;
+      li.appendChild(name);
+      const meta = document.createElement("span");
+      meta.className = "roll-meta";
+      meta.textContent = `${record.photoCount} 张 · ${String(record.updatedAt || "").slice(0, 10)}`;
+      li.appendChild(meta);
+      const acts = document.createElement("span");
+      acts.className = "roll-acts";
+      const openBtn = document.createElement("button");
+      openBtn.type = "button";
+      openBtn.className = "text-button";
+      openBtn.textContent = "打开";
+      openBtn.addEventListener("click", () => openRoll(record.id));
+      const overBtn = document.createElement("button");
+      overBtn.type = "button";
+      overBtn.className = "text-button";
+      overBtn.textContent = "覆盖保存";
+      overBtn.title = "把当前工作区保存进这一卷";
+      overBtn.addEventListener("click", async () => {
+        const ok = await saveRollTo(record.id, record.name);
+        if (ok) {
+          showNotice(`已覆盖保存「${record.name}」`);
+          renderRollList();
+        }
+      });
+      const renameBtn = document.createElement("button");
+      renameBtn.type = "button";
+      renameBtn.className = "text-button";
+      renameBtn.textContent = "重命名";
+      renameBtn.addEventListener("click", async () => {
+        const next = window.prompt("重命名胶卷", record.name);
+        if (!next || !next.trim()) return;
+        record.name = next.trim();
+        await rollPut(record);
+        if (record.id === activeRollId) updateRollIndicator(record);
+        renderRollList();
+      });
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "text-button";
+      delBtn.textContent = "删除";
+      delBtn.addEventListener("click", async () => {
+        if (!window.confirm(`删除胶卷「${record.name}」？照片会从本浏览器中移除。`)) return;
+        await rollDelete(record.id);
+        if (record.id === activeRollId) {
+          activeRollId = null;
+          try { localStorage.removeItem(ROLL_ACTIVE_KEY); } catch (error) { /* 忽略 */ }
+          updateRollIndicator(null);
+        }
+        renderRollList();
+      });
+      acts.append(openBtn, overBtn, renameBtn, delBtn);
+      li.appendChild(acts);
+      rollListEl.appendChild(li);
+    });
+    if (rollStatusEl) rollStatusEl.textContent = `共 ${rolls.length} 卷 · 仅存储在本浏览器`;
+  }
+
+  document.getElementById("rollButton")?.addEventListener("click", async () => {
+    if (!rollModal) return;
+    rollModal.hidden = false;
+    if (rollStatusEl) rollStatusEl.textContent = "读取中…";
+    await renderRollList();
+  });
+  document.getElementById("rollModalClose")?.addEventListener("click", closeRollModal);
+  document.getElementById("rollModalDone")?.addEventListener("click", closeRollModal);
+  rollModal?.addEventListener("click", (event) => {
+    if (event.target && event.target.classList && event.target.classList.contains("frame-export-backdrop")) closeRollModal();
+  });
+
+  document.getElementById("rollCreate")?.addEventListener("click", async () => {
+    if (!state.items.length) {
+      showNotice("当前没有照片，先导入扫描件再保存胶卷");
+      return;
+    }
+    const name = (rollNewNameInput?.value || "").trim() || `胶卷 ${new Date().toLocaleDateString("zh-CN")}`;
+    const ok = await saveRollTo(null, name);
+    if (ok) {
+      if (rollNewNameInput) rollNewNameInput.value = "";
+      showNotice(`已保存为新胶卷「${name}」`);
+      renderRollList();
+    }
+  });
+
+  // 配置类变更（侧栏控件）也纳入胶卷自动保存
+  PRESET_SCOPE.forEach((panelId) => {
+    const host = document.getElementById(panelId);
+    if (!host) return;
+    host.addEventListener("change", () => scheduleRollAutosave());
+  });
+
+  renderPresetSelect();
+  updateHistoryUI();
+
   // 照片列表拖拽排序：先固化当前显示顺序，再切到自定义模式
   function reorderItems(dragId, targetId) {
+    pushHistory("调整照片顺序");
     solidifyCustomOrder();
     const fromIndex = state.items.findIndex((item) => item.id === dragId);
     const toIndex = state.items.findIndex((item) => item.id === targetId);
@@ -5622,9 +6264,10 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     }
     const index = state.items.findIndex((item) => item.id === id);
     if (index < 0) return;
+    pushHistory("移除照片");
     state.reprocessGeneration += 1;
-    releaseItem(state.items[index]);
-    state.items.splice(index, 1);
+    const [removed] = state.items.splice(index, 1);
+    scheduleRelease(removed);   // 延迟释放：45 秒内可撤销恢复
     pruneSelectedFrames();
     normalizeBackgroundSelection();
     updateBackgroundControls();
@@ -6854,6 +7497,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
       .map((result) => result.value);
     const failed = loaded.length - succeeded.length;
 
+    if (succeeded.length) pushHistory(insertBeforeId !== null ? "插入照片" : "导入照片");
     // 插入模式：在指定帧前插入
     if (insertBeforeId !== null) {
       const index = state.items.findIndex((item) => item.id === insertBeforeId);
@@ -7313,12 +7957,89 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
   const themeToggle = document.getElementById("themeToggle");
   const THEME_KEY = "haidai-theme";
 
-  function getStoredTheme() {
+  /* ===== i18n（中 / 英，覆盖主要界面文案） ===== */
+  const LANG_KEY = "haidai-lang";
+  let uiLang = "zh";
+  try { uiLang = localStorage.getItem(LANG_KEY) === "en" ? "en" : "zh"; } catch { /* 忽略 */ }
+
+  const UI_I18N = {
+    "brand.title": { zh: "海带索引图", en: "Film Index" },
+    "brand.desc": { zh: "整理扫描底片，生成可编辑、可导出的胶片索引图。", en: "Organize film scans into editable, exportable contact sheets." },
+    "panel.import": { zh: "导入与整理", en: "Import & Arrange" },
+    "panel.appearance": { zh: "胶片外观与输出", en: "Film Look & Output" },
+    "panel.preset": { zh: "排版预设", en: "Layout Presets" },
+    "panel.stock": { zh: "自定义型号", en: "Custom Stocks" },
+    "panel.advanced": { zh: "高级设置", en: "Advanced" },
+    "panel.about": { zh: "关于", en: "About" },
+    "sort.title": { zh: "排序", en: "Sort" },
+    "sort.name": { zh: "名称", en: "Name" },
+    "sort.time": { zh: "时间", en: "Time" },
+    "sort.custom": { zh: "自定义", en: "Custom" },
+    "sort.reverse": { zh: "倒序", en: "Reverse" },
+    "history.title": { zh: "历史操作", en: "History" },
+    "history.undo": { zh: "↶ 撤销", en: "↶ Undo" },
+    "history.redo": { zh: "↷ 重做", en: "↷ Redo" },
+    "roll.title": { zh: "胶卷", en: "Rolls" },
+    "roll.manage": { zh: "胶卷管理…", en: "Manage rolls…" },
+    "roll.currentNone": { zh: "当前：未保存", en: "Current: unsaved" },
+    "photos.title": { zh: "照片列表", en: "Photo List" },
+    "photos.clear": { zh: "清空全部", en: "Clear all" },
+    "drop.title": { zh: "选择或拖入扫描件", en: "Choose or drop scans" },
+    "drop.subtitle": { zh: "JPG / PNG / WebP，按本地文件处理", en: "JPG / PNG / WebP, processed locally" },
+    "preset.select": { zh: "— 选择预设 —", en: "— Select preset —" },
+    "preset.empty": { zh: "— 暂无预设 —", en: "— No presets —" },
+    "preset.apply": { zh: "应用", en: "Apply" },
+    "preset.delete": { zh: "删除", en: "Delete" },
+    "preset.save": { zh: "保存当前", en: "Save current" },
+    "preset.export": { zh: "导出 JSON", en: "Export JSON" },
+    "preset.import": { zh: "导入 JSON", en: "Import JSON" },
+    "preset.namePh": { zh: "预设名称，如 135 五列纸底", en: "Preset name" },
+    "lang.switch": { zh: "切换到英文", en: "切换到中文" },
+    "theme.auto": { zh: "主题：跟随系统", en: "Theme: system" },
+    "theme.light": { zh: "主题：浅色", en: "Theme: light" },
+    "theme.dark": { zh: "主题：暗色", en: "Theme: dark" }
+  };
+
+  function t(key) {
+    const entry = UI_I18N[key];
+    if (!entry) return key;
+    return entry[uiLang] || entry.zh;
+  }
+
+  function applyUiLang() {
+    document.documentElement.lang = uiLang === "zh" ? "zh-CN" : "en";
+    document.querySelectorAll("[data-i18n]").forEach((el) => {
+      const value = t(el.getAttribute("data-i18n"));
+      if (value) el.textContent = value;
+    });
+    document.querySelectorAll("[data-i18n-ph]").forEach((el) => {
+      el.placeholder = t(el.getAttribute("data-i18n-ph"));
+    });
+    const langToggle = document.getElementById("langToggle");
+    if (langToggle) {
+      langToggle.textContent = uiLang === "zh" ? "EN" : "中文";
+      langToggle.setAttribute("aria-label", t("lang.switch"));
+    }
+  }
+
+  document.getElementById("langToggle")?.addEventListener("click", () => {
+    uiLang = uiLang === "zh" ? "en" : "zh";
+    try { localStorage.setItem(LANG_KEY, uiLang); } catch { /* 忽略 */ }
+    applyUiLang();
+    renderPresetSelect();
+    renderPhotoList();
+    updateThemeButtonLabel();
+  });
+
+  /* ===== 主题三态：跟随系统 / 浅色 / 暗色 ===== */
+  let themeMode = "auto";
+
+  function getStoredThemeMode() {
     try {
       const value = localStorage.getItem(THEME_KEY);
-      return value === "light" || value === "dark" ? value : null;
+      return value === "light" || value === "dark" || value === "auto" ? value : "auto";
     } catch {
-      return null;
+      return "auto";
     }
   }
 
@@ -7326,18 +8047,31 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     return window.matchMedia("(prefers-color-scheme: dark)").matches;
   }
 
-  function applyTheme(theme) {
-    document.documentElement.dataset.theme = theme;
-    if (themeToggle) {
-      themeToggle.setAttribute("aria-pressed", String(theme === "light"));
-      themeToggle.setAttribute(
-        "aria-label",
-        theme === "dark" ? "切换到浅色模式" : "切换到暗色模式"
-      );
-    }
+  function resolvedTheme() {
+    const mode = getStoredThemeMode();
+    if (mode === "auto") return systemPrefersDark() ? "dark" : "light";
+    return mode;
   }
 
-  applyTheme(getStoredTheme() ?? (systemPrefersDark() ? "dark" : "light"));
+  function updateThemeButtonLabel() {
+    if (!themeToggle) return;
+    const label = t("theme." + themeMode);
+    themeToggle.setAttribute("aria-label", label);
+    themeToggle.title = label;
+    themeToggle.setAttribute("aria-pressed", String(resolvedTheme() === "light"));
+    ["auto", "light", "dark"].forEach((mode) => {
+      const svg = themeToggle.querySelector(".icon-" + mode);
+      if (svg) svg.classList.toggle("is-current", mode === themeMode);
+    });
+  }
+
+  function applyTheme() {
+    themeMode = getStoredThemeMode();
+    document.documentElement.dataset.theme = resolvedTheme();
+    updateThemeButtonLabel();
+  }
+
+  applyTheme();
 
   // 幕布轻闪：主题切换时的黑场过渡（尊重减少动态偏好）
   function flashThemeVeil() {
@@ -7350,19 +8084,21 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
 
   if (themeToggle) {
     themeToggle.addEventListener("click", () => {
-      const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+      const next = themeMode === "auto" ? "light" : (themeMode === "light" ? "dark" : "auto");
       try {
         localStorage.setItem(THEME_KEY, next);
-      } catch {}
-      applyTheme(next);
+      } catch { /* 忽略 */ }
+      applyTheme();
       flashThemeVeil();
     });
   }
 
-  // 未手动选择过时，实时跟随系统主题变化
-  window.matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", (event) => {
-    if (!getStoredTheme()) applyTheme(event.matches ? "dark" : "light");
+  // 跟随系统模式下，系统主题变化实时生效
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => {
+    if (getStoredThemeMode() === "auto") applyTheme();
   });
+
+  applyUiLang();
 
 
   // ---- 百度网盘集成 ----
@@ -7821,6 +8557,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
           return;
         }
         if (succeeded.length) {
+          pushHistory("导入网盘照片");
           state.items.push(...succeeded);
           render();
           renderPhotoList();

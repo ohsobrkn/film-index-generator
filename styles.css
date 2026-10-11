@@ -186,7 +186,7 @@
   opacity: 0.035;
 }
 
-/* ===== 1c. 主题切换按钮 ===== */
+/* ===== 1c. 主题切换按钮（三态：跟随系统 / 浅色 / 暗色） ===== */
 .theme-toggle {
   margin-left: auto;
   width: 34px;
@@ -198,14 +198,23 @@
 .theme-toggle svg {
   width: 16px;
   height: 16px;
+  display: none;
 }
 
-/* 图标语义：显示即将切换到的目标模式 */
-.theme-toggle .icon-sun { display: block; }
-.theme-toggle .icon-moon { display: none; }
+/* 仅显示当前模式对应图标（由 JS 同步 is-current） */
+.theme-toggle svg.is-current { display: block; }
 
-[data-theme="light"] .theme-toggle .icon-sun { display: none; }
-[data-theme="light"] .theme-toggle .icon-moon { display: block; }
+.lang-toggle {
+  width: auto;
+  min-width: 40px;
+  min-height: 34px;
+  padding: 0 9px;
+  margin-left: 6px;
+  flex: 0 0 auto;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
 
 /* ===== 1d. 启动序列预隐藏 =====
    数值与 gsap-ui.js 的 initBoot 初态严格一致；
@@ -3655,3 +3664,77 @@ body::-webkit-scrollbar-thumb:hover,
   color: var(--muted);
   min-height: 1em;
 }
+
+/* ===== 历史操作（撤销/重做） ===== */
+.history-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.history-label {
+  font-size: 12px;
+  color: var(--muted);
+  min-height: 1em;
+}
+
+/* ===== 胶卷会话 ===== */
+.roll-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.roll-current {
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 60%;
+}
+.roll-modal-container { width: min(560px, 92vw); }
+.roll-new-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.roll-new-row input { flex: 1; min-width: 0; }
+.roll-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.roll-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  padding: 10px 12px;
+  transition: border-color 160ms, background 160ms, transform 160ms;
+}
+.roll-item:hover { border-color: var(--accent-line); }
+.roll-item.is-active { border-color: var(--accent-line); background: var(--accent-dim); }
+.roll-item .roll-name {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink-bright);
+  font-weight: 600;
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.roll-item .roll-meta { font-size: 11.5px; color: var(--faint); flex: none; }
+.roll-item .roll-acts { display: flex; gap: 4px; flex: none; }
+.roll-item .roll-acts button { padding: 3px 9px; font-size: 12px; }
+
+/* ===== 排版预设 ===== */
+.preset-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+.preset-row:last-child { margin-bottom: 0; }
+.preset-row select { flex: 1; min-width: 140px; }
+.preset-row input[type="text"] { flex: 1; min-width: 140px; }
