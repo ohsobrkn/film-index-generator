@@ -42,10 +42,10 @@
           <div class="brand-mark" aria-hidden="true"></div>
           <div class="brand-copy">
             <div class="brand-title-row">
-              <h1 data-i18n="brand.title">海带索引图</h1>
+              <h1>海带索引图</h1>
               <span class="brand-film">FILM</span>
             </div>
-            <p data-i18n="brand.desc">整理扫描底片，生成可编辑、可导出的胶片索引图。</p>
+            <p>整理扫描底片，生成可编辑、可导出的胶片索引图。</p>
           </div>
           <button id="themeToggle" class="icon-button theme-toggle" type="button" aria-pressed="false" aria-label="主题：跟随系统">
             <svg class="icon-auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -60,38 +60,37 @@
               <path d="M20.6 14.1A8.6 8.6 0 0 1 9.9 3.4a8.6 8.6 0 1 0 10.7 10.7z" />
             </svg>
           </button>
-          <button id="langToggle" class="icon-button lang-toggle" type="button" aria-label="切换到英文">EN</button>
         </div>
 
         <details class="panel advanced-panel workflow-panel" id="sourcePanel" open>
-          <summary><h2 data-i18n="panel.import">导入与整理</h2></summary>
+          <summary><h2>导入与整理</h2></summary>
           <label class="drop-zone" id="dropZone">
             <input id="fileInput" type="file" accept="image/jpeg,image/png,image/webp" multiple />
             <span class="drop-icon" aria-hidden="true">+</span>
-            <span class="drop-title" data-i18n="drop.title">选择或拖入扫描件</span>
-            <span class="drop-subtitle" data-i18n="drop.subtitle">JPG / PNG / WebP，按本地文件处理</span>
+            <span class="drop-title">选择或拖入扫描件</span>
+            <span class="drop-subtitle">JPG / PNG / WebP，按本地文件处理</span>
           </label>
 
           <section class="panel-section" aria-label="排序">
-            <h3 data-i18n="sort.title">排序</h3>
+            <h3>排序</h3>
             <div class="segmented segmented-3 sort-segmented" role="radiogroup" aria-label="排序方式">
               <span class="segment-indicator" aria-hidden="true"></span>
               <label>
                 <input type="radio" name="sortMode" value="name" checked />
-                <span data-i18n="sort.name">名称</span>
+                <span>名称</span>
               </label>
               <label>
                 <input type="radio" name="sortMode" value="time" />
-                <span data-i18n="sort.time">时间</span>
+                <span>时间</span>
               </label>
               <label>
                 <input type="radio" name="sortMode" value="custom" />
-                <span data-i18n="sort.custom">自定义</span>
+                <span>自定义</span>
               </label>
             </div>
             <label class="checkbox-row">
               <input id="reverseSort" type="checkbox" />
-              <span data-i18n="sort.reverse">倒序</span>
+              <span>倒序</span>
             </label>
             <span class="info-icon-wrapper">
               <span class="info-icon" aria-label="排序说明">i</span>
@@ -100,36 +99,36 @@
           </section>
 
           <section class="panel-section" aria-label="历史操作">
-            <h3 data-i18n="history.title">历史操作</h3>
+            <h3>历史操作</h3>
             <div class="history-row">
-              <button id="undoButton" class="text-button" type="button" disabled title="撤销（Ctrl+Z）" data-i18n="history.undo">↶ 撤销</button>
-              <button id="redoButton" class="text-button" type="button" disabled title="重做（Ctrl+Shift+Z）" data-i18n="history.redo">↷ 重做</button>
+              <button id="undoButton" class="text-button" type="button" disabled title="撤销（Ctrl+Z）">↶ 撤销</button>
+              <button id="redoButton" class="text-button" type="button" disabled title="重做（Ctrl+Shift+Z）">↷ 重做</button>
               <span class="history-label" id="historyLabel"></span>
             </div>
           </section>
 
           <section class="panel-section" aria-label="胶卷会话">
-            <h3 data-i18n="roll.title">胶卷</h3>
+            <h3>胶卷</h3>
             <div class="roll-row">
-              <button id="rollButton" class="text-button" type="button" data-i18n="roll.manage">胶卷管理…</button>
-              <span class="roll-current" id="rollCurrent" data-i18n="roll.currentNone">当前：未保存</span>
+              <button id="rollButton" class="text-button" type="button">胶卷管理…</button>
+              <span class="roll-current" id="rollCurrent">当前：未保存</span>
             </div>
           </section>
 
           <details class="panel-section photo-list-section" id="photoListPanel" hidden>
             <summary>
-              <span data-i18n="photos.title">照片列表</span>
+              <span>照片列表</span>
               <span class="photo-list-count" id="photoListCount">0 张</span>
             </summary>
             <div class="photo-list-content">
               <ul class="photo-list" id="photoList"></ul>
-              <button id="clearButton" class="text-button" type="button" data-i18n="photos.clear">清空全部</button>
+              <button id="clearButton" class="text-button" type="button">清空全部</button>
             </div>
           </details>
         </details>
 
         <details class="panel advanced-panel workflow-panel" id="appearancePanel" open>
-          <summary><h2 data-i18n="panel.appearance">胶片外观与输出</h2></summary>
+          <summary><h2>胶片外观与输出</h2></summary>
 
           <section class="panel-section" aria-label="胶卷型号">
             <h3>胶卷型号</h3>
@@ -258,22 +257,22 @@
         </details>
 
         <details class="panel advanced-panel" id="presetPanel">
-          <summary><h2 data-i18n="panel.preset">排版预设</h2></summary>
+          <summary><h2>排版预设</h2></summary>
           <section class="panel-section" aria-label="排版预设">
             <div class="preset-row">
               <select id="presetSelect" aria-label="选择预设">
                 <option value="">— 选择预设 —</option>
               </select>
-              <button id="presetApply" class="text-button" type="button" data-i18n="preset.apply">应用</button>
-              <button id="presetDelete" class="text-button" type="button" data-i18n="preset.delete">删除</button>
+              <button id="presetApply" class="text-button" type="button">应用</button>
+              <button id="presetDelete" class="text-button" type="button">删除</button>
             </div>
             <div class="preset-row">
-              <input id="presetName" type="text" data-i18n-ph="preset.namePh" placeholder="预设名称，如 135 五列纸底" />
-              <button id="presetSave" class="text-button" type="button" data-i18n="preset.save">保存当前</button>
+              <input id="presetName" type="text" placeholder="预设名称，如 135 五列纸底" />
+              <button id="presetSave" class="text-button" type="button">保存当前</button>
             </div>
             <div class="preset-row">
-              <button id="presetExportBtn" class="text-button" type="button" data-i18n="preset.export">导出 JSON</button>
-              <button id="presetImportBtn" class="text-button" type="button" data-i18n="preset.import">导入 JSON</button>
+              <button id="presetExportBtn" class="text-button" type="button">导出 JSON</button>
+              <button id="presetImportBtn" class="text-button" type="button">导入 JSON</button>
               <input id="presetImportFile" type="file" accept="application/json,.json" hidden />
             </div>
             <p class="hint" id="presetHint">预设保存排版与外观设置（画幅、列数、片头方向、背景、信息区块等），不含照片。</p>
@@ -281,7 +280,7 @@
         </details>
 
         <details class="panel advanced-panel" id="stockPanel">
-          <summary><h2 data-i18n="panel.stock">自定义型号</h2></summary>
+          <summary><h2>自定义型号</h2></summary>
           <p class="hint">
             <span class="info-icon-wrapper">
               <span class="info-icon" aria-label="说明">i</span>
@@ -341,7 +340,7 @@
 
 
         <details class="panel advanced-panel" id="advancedPanel">
-          <summary><h2 data-i18n="panel.advanced">高级设置</h2></summary>
+          <summary><h2>高级设置</h2></summary>
           <section class="panel-section" aria-label="尺寸设置">
             <h3>尺寸设置</h3>
             <label class="field">
@@ -363,7 +362,7 @@
         </details>
 
         <details class="panel advanced-panel about-panel">
-          <summary><h2 data-i18n="panel.about">关于</h2></summary>
+          <summary><h2>关于</h2></summary>
           <p class="about-text">
             <strong>海带索引图 FILM</strong><br />
             作者: ohsobrkn<br />

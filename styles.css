@@ -204,18 +204,6 @@
 /* 仅显示当前模式对应图标（由 JS 同步 is-current） */
 .theme-toggle svg.is-current { display: block; }
 
-.lang-toggle {
-  width: auto;
-  min-width: 40px;
-  min-height: 34px;
-  padding: 0 9px;
-  margin-left: 6px;
-  flex: 0 0 auto;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-}
-
 /* ===== 1d. 启动序列预隐藏 =====
    数值与 gsap-ui.js 的 initBoot 初态严格一致；
    anim-boot 由 head 引导脚本添加、gsap-ui 同步解除，杜绝刷新闪现。 */
@@ -911,7 +899,7 @@ input[type="range"]:focus-visible {
   padding: 10px 12px;
   border: 1px solid var(--line-strong);
   border-radius: var(--r-md);
-  background: #0f0d0a;
+  background: var(--surface-3);
   color: var(--ink);
   font-family: inherit;
   font-size: 12px;
@@ -931,7 +919,7 @@ input[type="range"]:focus-visible {
   left: 50%;
   transform: translateX(-50%);
   border: 6px solid transparent;
-  border-top-color: #0f0d0a;
+  border-top-color: var(--surface-3);
 }
 
 .info-icon:hover + .info-popup {
@@ -3669,22 +3657,25 @@ body::-webkit-scrollbar-thumb:hover,
 .history-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
+.history-row .text-button { flex: 1; }
 .history-label {
   font-size: 12px;
   color: var(--muted);
   min-height: 1em;
+  flex: 1 1 100%;
 }
 
 /* ===== 胶卷会话 ===== */
 .roll-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
+.roll-row .text-button { flex: 1; }
 .roll-current {
   font-size: 12px;
   color: var(--muted);
@@ -3736,5 +3727,6 @@ body::-webkit-scrollbar-thumb:hover,
   flex-wrap: wrap;
 }
 .preset-row:last-child { margin-bottom: 0; }
-.preset-row select { flex: 1; min-width: 140px; }
-.preset-row input[type="text"] { flex: 1; min-width: 140px; }
+.preset-row select { flex: 1; min-width: 140px; min-height: 34px; }
+.preset-row input[type="text"] { flex: 1; min-width: 140px; min-height: 34px; }
+.preset-row .text-button { flex: none; }

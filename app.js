@@ -1459,8 +1459,9 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     focusPan.lastClientX = event.clientX;
     focusPan.lastClientY = event.clientY;
 
-    // 相对位移灵敏度随倍率平方根反比衰减：倍率越高，背景移动越慢，便于精细观察。
-    const sensitivity = clamp(1.6 / Math.sqrt(state.lightTable.magnification), 0.16, 1.2);
+    // 鼠标速度随倍率线性调慢：1.0x 时灵敏度恒为 1（保持原参数不变），
+    // 放大越高移动越慢（20x 为 1/20、60x 为 1/60），避免高倍率下拖动过快。
+    const sensitivity = clamp(1 / state.lightTable.magnification, 1 / LOUPE_MAX_MAGNIFICATION, 1);
     previewWrap.scrollLeft += dx * sensitivity;
     previewWrap.scrollTop += dy * sensitivity;
   }
@@ -5742,7 +5743,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     presetSelect.innerHTML = "";
     const empty = document.createElement("option");
     empty.value = "";
-    empty.textContent = list.length ? t("preset.select") : t("preset.empty");
+    empty.textContent = list.length ? "— 选择预设 —" : "— 暂无预设 —";
     presetSelect.appendChild(empty);
     list.forEach((p) => {
       const option = document.createElement("option");
@@ -6059,7 +6060,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     const el = document.getElementById("rollCurrent");
     if (!el) return;
     if (!record) {
-      el.textContent = t("roll.currentNone");
+      el.textContent = "当前：未保存";
       return;
     }
     el.textContent = `当前：${record.name} · ${record.photoCount} 张`;
@@ -7956,80 +7957,6 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
   const themeToggle = document.getElementById("themeToggle");
   const THEME_KEY = "haidai-theme";
 
-  /* ===== i18n（中 / 英，覆盖主要界面文案） ===== */
-  const LANG_KEY = "haidai-lang";
-  let uiLang = "zh";
-  try { uiLang = localStorage.getItem(LANG_KEY) === "en" ? "en" : "zh"; } catch { /* 忽略 */ }
-
-  const UI_I18N = {
-    "brand.title": { zh: "海带索引图", en: "Film Index" },
-    "brand.desc": { zh: "整理扫描底片，生成可编辑、可导出的胶片索引图。", en: "Organize film scans into editable, exportable contact sheets." },
-    "panel.import": { zh: "导入与整理", en: "Import & Arrange" },
-    "panel.appearance": { zh: "胶片外观与输出", en: "Film Look & Output" },
-    "panel.preset": { zh: "排版预设", en: "Layout Presets" },
-    "panel.stock": { zh: "自定义型号", en: "Custom Stocks" },
-    "panel.advanced": { zh: "高级设置", en: "Advanced" },
-    "panel.about": { zh: "关于", en: "About" },
-    "sort.title": { zh: "排序", en: "Sort" },
-    "sort.name": { zh: "名称", en: "Name" },
-    "sort.time": { zh: "时间", en: "Time" },
-    "sort.custom": { zh: "自定义", en: "Custom" },
-    "sort.reverse": { zh: "倒序", en: "Reverse" },
-    "history.title": { zh: "历史操作", en: "History" },
-    "history.undo": { zh: "↶ 撤销", en: "↶ Undo" },
-    "history.redo": { zh: "↷ 重做", en: "↷ Redo" },
-    "roll.title": { zh: "胶卷", en: "Rolls" },
-    "roll.manage": { zh: "胶卷管理…", en: "Manage rolls…" },
-    "roll.currentNone": { zh: "当前：未保存", en: "Current: unsaved" },
-    "photos.title": { zh: "照片列表", en: "Photo List" },
-    "photos.clear": { zh: "清空全部", en: "Clear all" },
-    "drop.title": { zh: "选择或拖入扫描件", en: "Choose or drop scans" },
-    "drop.subtitle": { zh: "JPG / PNG / WebP，按本地文件处理", en: "JPG / PNG / WebP, processed locally" },
-    "preset.select": { zh: "— 选择预设 —", en: "— Select preset —" },
-    "preset.empty": { zh: "— 暂无预设 —", en: "— No presets —" },
-    "preset.apply": { zh: "应用", en: "Apply" },
-    "preset.delete": { zh: "删除", en: "Delete" },
-    "preset.save": { zh: "保存当前", en: "Save current" },
-    "preset.export": { zh: "导出 JSON", en: "Export JSON" },
-    "preset.import": { zh: "导入 JSON", en: "Import JSON" },
-    "preset.namePh": { zh: "预设名称，如 135 五列纸底", en: "Preset name" },
-    "lang.switch": { zh: "切换到英文", en: "切换到中文" },
-    "theme.auto": { zh: "主题：跟随系统", en: "Theme: system" },
-    "theme.light": { zh: "主题：浅色", en: "Theme: light" },
-    "theme.dark": { zh: "主题：暗色", en: "Theme: dark" }
-  };
-
-  function t(key) {
-    const entry = UI_I18N[key];
-    if (!entry) return key;
-    return entry[uiLang] || entry.zh;
-  }
-
-  function applyUiLang() {
-    document.documentElement.lang = uiLang === "zh" ? "zh-CN" : "en";
-    document.querySelectorAll("[data-i18n]").forEach((el) => {
-      const value = t(el.getAttribute("data-i18n"));
-      if (value) el.textContent = value;
-    });
-    document.querySelectorAll("[data-i18n-ph]").forEach((el) => {
-      el.placeholder = t(el.getAttribute("data-i18n-ph"));
-    });
-    const langToggle = document.getElementById("langToggle");
-    if (langToggle) {
-      langToggle.textContent = uiLang === "zh" ? "EN" : "中文";
-      langToggle.setAttribute("aria-label", t("lang.switch"));
-    }
-  }
-
-  document.getElementById("langToggle")?.addEventListener("click", () => {
-    uiLang = uiLang === "zh" ? "en" : "zh";
-    try { localStorage.setItem(LANG_KEY, uiLang); } catch { /* 忽略 */ }
-    applyUiLang();
-    renderPresetSelect();
-    renderPhotoList();
-    updateThemeButtonLabel();
-  });
-
   /* ===== 主题三态：跟随系统 / 浅色 / 暗色 ===== */
   let themeMode = "auto";
 
@@ -8054,7 +7981,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
 
   function updateThemeButtonLabel() {
     if (!themeToggle) return;
-    const label = t("theme." + themeMode);
+    const label = themeMode === "auto" ? "主题：跟随系统" : (themeMode === "light" ? "主题：浅色" : "主题：暗色");
     themeToggle.setAttribute("aria-label", label);
     themeToggle.title = label;
     themeToggle.setAttribute("aria-pressed", String(resolvedTheme() === "light"));
@@ -8097,7 +8024,6 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     if (getStoredThemeMode() === "auto") applyTheme();
   });
 
-  applyUiLang();
   renderPresetSelect();
   updateHistoryUI();
 
