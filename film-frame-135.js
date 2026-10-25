@@ -33,6 +33,7 @@
     endStripSurface,
     buildSingleStripPath,
     setEdgeInk,
+    fillCheckerboard,
   } = Shared;
   const getTune = (options) => Shared.resolveTune(options, DEFAULT_TUNE_135);
 
@@ -216,6 +217,23 @@
       const hx = startX + index * pitch;
       if (leaderFootX !== null && hx + holeW * 1.75 < leaderFootX) continue;
       roundedRect(ctx, hx, holeY, holeW, holeH, holeR);
+      // 透明背景导出时齿孔为真实镂空；预览以棋盘格示意；其余背景保持纸色填充
+      const holeMode = options.sprocketHoleMode || "fill";
+      if (holeMode === "punch") {
+        ctx.save();
+        ctx.globalCompositeOperation = "destination-out";
+        ctx.fillStyle = "#000000";
+        ctx.fill();
+        ctx.restore();
+        continue;
+      }
+      if (holeMode === "checker") {
+        ctx.save();
+        ctx.clip();
+        fillCheckerboard(ctx, hx, holeY, holeW, holeH);
+        ctx.restore();
+        continue;
+      }
       ctx.fillStyle = "#f4eddf";
       ctx.fill();
       const inner = ctx.createLinearGradient(0, holeY, 0, holeY + holeH);
@@ -232,51 +250,19 @@
     return Shared.edgeFontSize(options, scale, getTune(options), "fontSize", 11, 7);
   }
 
-  // 行内「走片标记序号 → 帧号」映射。帧号只能由照片位推出，不能按像素推进量反推：
-  //   * 标准 135：一格对应一次走片，标记与照片位一一对应；
-  //   * 宽幅（XPan / 84mm）：一格跨多次走片，标记比照片位密（标记落在最靠近该格起点的位置）；
-  //   * 半格裁切（edgeMarkSlotSpan = 2）：两个半格共用一次走片，帧号按走片计，与单帧导出一致。
-  // 旧实现用 floor(rowInfo.start * slotPitch / markPitch) 反推行首序号：slotGap 取整而
-  // markPitch 不取整，比值恒略小于 1，floor 后每行首格都退回上一行末格的编号（换行重号）。
-  function buildRowFrameNumbers(rowInfo, options, markPitch) {
-    const span = Math.max(1, Math.floor(options.edgeMarkSlotSpan) || 1);
-    const count = Number.isFinite(rowInfo.count) ? rowInfo.count : rowInfo.capacity || 0;
-    const firstSlot = Number.isFinite(rowInfo.edgeMarkStartIndex)
-      ? Math.max(0, Math.floor(rowInfo.edgeMarkStartIndex))
-      : Math.max(0, Math.floor(rowInfo.start || 0));
-    const numbers = new Map();
-    if (span > 1) {
-      const markTotal = Math.ceil(count / span);
-      for (let mark = 0; mark < markTotal; mark += 1) {
-        numbers.set(mark, Math.floor(firstSlot / span) + mark + 1);
-      }
-      return numbers;
-    }
-    const slotPitch = options.slotW + options.slotGap;
-    for (let slot = 0; slot < count; slot += 1) {
-      if (slotPitch <= 0 || markPitch <= 0) {
-        numbers.set(slot, firstSlot + slot + 1);
-        continue;
-      }
-      const mark = Math.round((slot * slotPitch) / markPitch);
-      if (!numbers.has(mark)) numbers.set(mark, firstSlot + slot + 1);
-    }
-    return numbers;
-  }
-
   function getEdgeMarkLayout(x, stripW, rowInfo, options) {
     const markPitch = options.edgeMarkW + options.edgeMarkGap;
     const startX = x + options.stripPadX + (rowInfo.leader ? options.leaderAdvance : 0);
-    const frameNumbers = buildRowFrameNumbers(rowInfo, options, markPitch);
+    const firstIndex = Number.isFinite(rowInfo.edgeMarkStartIndex)
+      ? Math.max(0, Math.floor(rowInfo.edgeMarkStartIndex))
+      : Math.floor((rowInfo.start * (options.slotW + options.slotGap)) / markPitch);
+    // 编号只排到本行实际印出的格位（含补白格），否则末号会画进右侧片边留白，
+    // 与下一行首号重复
+    const slotSpan = rowInfo.trimmed ? rowInfo.count : rowInfo.capacity;
+    const contentEndX = startX + slotSpan * (options.slotW + options.slotGap) - options.slotGap;
     const marks = [];
-    // 标记铺满整条边字区（保持胶片边字的密度），但只有落在照片位上的标记才带帧号
-    for (let markX = startX, index = 0; markX < x + stripW; markX += markPitch, index += 1) {
-      marks.push({ x: markX, frameNumber: frameNumbers.get(index) ?? null });
-    }
-    // 片头方向朝右：标记格沿区域中轴（即胶片条中轴）镜像，序号 0 的帧号落在最右帧位
-    if (options.leaderDirection === "right") {
-      const axis = 2 * x + stripW;
-      return marks.map((mark) => ({ ...mark, x: axis - mark.x - options.edgeMarkW }));
+    for (let markX = startX, index = firstIndex; markX < Math.min(x + stripW, contentEndX); markX += markPitch, index += 1) {
+      marks.push({ x: markX, index });
     }
     return marks;
   }
@@ -324,13 +310,10 @@
     ctx.textBaseline = "middle";
     setEdgeInk(ctx, options);
     marks.forEach((mark) => {
-      // 只有落在照片位上的标记才写帧号：行内标记可能多于（宽幅）或少于（半格）照片数，
-      // 无帧号的标记仍保留刻线与边字，避免同一行出现重号或跨行跳号
-      if (mark.frameNumber !== null) {
-        ctx.fillText(`${mark.frameNumber}`, mark.x + Math.round(options.edgeMarkW * 0.03), baseline);
-        if (options.stock.frameNumberStyle === "N/NA") {
-          drawFrameNumberWithSuffix(ctx, mark.frameNumber, mark.x + Math.round(options.edgeMarkW * 0.52), baseline, options);
-        }
+      const frameNumber = mark.index + 1;
+      ctx.fillText(`${frameNumber}`, mark.x + Math.round(options.edgeMarkW * 0.03), baseline);
+      if (options.stock.frameNumberStyle === "N/NA") {
+        drawFrameNumberWithSuffix(ctx, frameNumber, mark.x + Math.round(options.edgeMarkW * 0.52), baseline, options);
       }
       ctx.fillRect(
         mark.x + options.edgeMarkW - Math.round(fontSize * 0.45),
@@ -348,6 +331,9 @@
     frameNumber = 1,
     showEdgeText = true,
     showSprockets = true,
+    imageInSprockets = false,
+    imageInEdgeText = false,
+    showStripShadow,
     tune = DEFAULT_TUNE_135,
     edgeMarkStartIndex = null,
   }) {
@@ -385,8 +371,9 @@
       leaderAdvance: baseFrameW + slotGap,
       showEdgeText: showEdgeText && Boolean(stock.edgeText),
       showSprockets,
-      imageInSprockets: false,
-      imageInEdgeText: false,
+      showStripShadow: showStripShadow !== false,
+      imageInSprockets: Boolean(imageInSprockets),
+      imageInEdgeText: Boolean(imageInEdgeText),
       is120: false,
       isHalfFrame: false,
       isCroppedHalfFrame: false,

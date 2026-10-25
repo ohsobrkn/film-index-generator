@@ -186,7 +186,7 @@
   opacity: 0.035;
 }
 
-/* ===== 1c. 主题切换按钮（三态：跟随系统 / 浅色 / 暗色） ===== */
+/* ===== 1c. 主题切换按钮 ===== */
 .theme-toggle {
   margin-left: auto;
   width: 34px;
@@ -198,11 +198,14 @@
 .theme-toggle svg {
   width: 16px;
   height: 16px;
-  display: none;
 }
 
-/* 仅显示当前模式对应图标（由 JS 同步 is-current） */
-.theme-toggle svg.is-current { display: block; }
+/* 图标语义：显示即将切换到的目标模式 */
+.theme-toggle .icon-sun { display: block; }
+.theme-toggle .icon-moon { display: none; }
+
+[data-theme="light"] .theme-toggle .icon-sun { display: none; }
+[data-theme="light"] .theme-toggle .icon-moon { display: block; }
 
 /* ===== 1d. 启动序列预隐藏 =====
    数值与 gsap-ui.js 的 initBoot 初态严格一致；
@@ -477,14 +480,6 @@ h3 {
   line-height: 1.55;
 }
 
-.about-panel {
-  gap: 8px;
-}
-
-.about-panel[open] {
-  text-align: center;
-}
-
 .about-text {
   margin: 0;
   color: var(--muted);
@@ -495,11 +490,6 @@ h3 {
 .about-text strong {
   color: var(--ink);
   font-size: 13px;
-}
-
-.about-panel .text-button {
-  display: block;
-  text-align: center;
 }
 
 .stock-advanced {
@@ -857,6 +847,12 @@ input[type="range"]:focus-visible {
   align-items: center;
   gap: 6px;
   position: relative;
+}
+
+/* 说明段里的图标独占一行：包装器撑满后，气泡以面板中线对齐，不会越出侧栏被裁 */
+.hint .info-icon-wrapper {
+  display: flex;
+  width: 100%;
 }
 
 .info-icon {
@@ -2054,35 +2050,6 @@ canvas {
   color: var(--accent-text);
 }
 
-/* 菜单操作组：同一菜单按上下文切换（frame = 照片操作 / canister = 暗盒尺寸），一次只显示一组 */
-.frame-menu-group {
-  display: flex;
-  flex-direction: column;
-}
-
-.frame-menu-group[hidden] {
-  display: none;
-}
-
-.frame-menu-group[data-menu-scope="canister"] {
-  min-width: 236px;
-}
-
-.frame-menu-slider {
-  display: grid;
-  gap: 7px;
-  padding: 8px 12px 10px;
-}
-
-.frame-menu-slider .field-label-row {
-  font-size: 13px;
-}
-
-.frame-menu-slider .field-hint {
-  font-size: 11px;
-  line-height: 1.45;
-}
-
 /* ===== 16. 弹窗（裁切 / 单帧导出 / 整图导出）===== */
 .crop-modal,
 .frame-export-modal {
@@ -2243,16 +2210,6 @@ canvas {
   border-top: 1px solid var(--line);
 }
 
-.footer-pdf-dpi {
-  display: grid;
-  align-items: center;
-  margin-right: auto;
-}
-
-.footer-pdf-dpi select {
-  min-width: 96px;
-}
-
 .crop-footer .text-button,
 .frame-export-footer .text-button {
   min-width: 80px;
@@ -2279,12 +2236,33 @@ canvas {
   display: block;
   max-width: 100%;
   max-height: 460px;
+  /* 透明区域（含镂空齿孔）以灰白棋盘格示意 */
+  background: conic-gradient(#ffffff 0 25%, #e3e1db 0 50%, #ffffff 0 75%, #e3e1db 0) 0 0 / 36px 36px;
 }
 
 .frame-export-controls {
   display: grid;
   align-content: start;
   gap: 16px;
+}
+
+.physical-toggle {
+  display: grid;
+  gap: 8px;
+}
+
+#physicalOptions {
+  display: grid;
+  gap: 16px;
+}
+
+#physicalOptions[hidden] {
+  display: none;
+}
+
+#physicalReadout p {
+  margin: 0;
+  white-space: pre-line;
 }
 
 .frame-export-controls .field {
@@ -3067,6 +3045,177 @@ body::-webkit-scrollbar-thumb:hover,
   }
 }
 
+/* ===== 22b. 分步面板 =====
+   设置按顺序分成四步卡片，摘要右侧常驻当前值，折叠后仍知道设了什么；
+   底部操作栏独立于滚动区，导出按钮始终可见。 */
+.steps {
+  display: grid;
+  gap: 10px;
+}
+
+.step {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  /* 不裁剪内容：卡片内的说明气泡要能探出卡片边界 */
+  flex: 0 0 auto;
+  transition:
+    border-color var(--dur-standard) ease,
+    box-shadow var(--dur-standard) ease;
+}
+
+/* 悬停 / 键盘聚焦时把整张卡抬到同级卡片之上，气泡才不会被下一张卡盖住 */
+.step:hover,
+.step:focus-within {
+  z-index: 2;
+  border-color: rgba(224, 164, 88, 0.2);
+  box-shadow: var(--shadow-1);
+}
+
+.step > summary {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 11px 12px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.step > summary::-webkit-details-marker {
+  display: none;
+}
+
+.step > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.step > summary::after,
+.stock-advanced > summary::after {
+  content: "";
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg);
+  transition: transform var(--dur-standard) var(--ease-out);
+}
+
+.step[open] > summary::after,
+.stock-advanced[open] > summary::after {
+  transform: rotate(-135deg);
+}
+
+/* 卡片内的次级折叠项（自定义型号里的高级外观）用同一套摘要与指示 */
+.stock-advanced > summary {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 0;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+}
+
+.stock-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+.stock-advanced > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.step-no {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 21px;
+  height: 21px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--r-sm);
+  color: var(--accent-text);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.step-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ink-bright);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+/* 次级卡片（自定义型号 / 高级设置 / 关于）：同一套卡片，标题降一级 */
+.step.is-sub .step-title {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+/* 摘要右侧的当前值：收起后仍能读出这一步设了什么 */
+.chip {
+  flex: 0 1 auto;
+  max-width: 52%;
+  overflow: hidden;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--well-bg);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.5;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.chip.is-live {
+  border-color: var(--accent-line);
+  background: var(--accent-dim);
+  color: var(--accent-text);
+}
+
+.step-body {
+  display: grid;
+  gap: 11px;
+  padding: 0 12px 13px;
+}
+
+/* 步骤卡内的拖入区收窄，避免第一步过高 */
+.step .drop-zone {
+  min-height: 96px;
+  padding: 14px;
+  border-radius: var(--r-md);
+}
+
+/* 照片列表在卡片内限高：一次导入几十张也不会把第一步撑满，清空按钮始终可见 */
+.step .photo-list {
+  max-height: 232px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--faint) transparent;
+}
+
+.step .photo-list::-webkit-scrollbar {
+  width: 8px;
+}
+
+.step .photo-list::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: var(--r-pill);
+  background: var(--faint);
+  background-clip: padding-box;
+}
+
 /* ===== 23. 无障碍：强制色彩 ===== */
 @media (forced-colors: active) {
   body,
@@ -3415,318 +3564,3 @@ body::-webkit-scrollbar-thumb:hover,
     height: 27px;
   }
 }
-
-/* ── 信息区块：滑块数值显示 / 预览渐隐 / 字段占比弹窗 ─────────────────── */
-
-.field-label-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.field-label-row output {
-  color: var(--accent, #c8371e);
-  font-family: var(--font-mono, monospace);
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
-}
-
-/* ── 三滑块悬浮（peek）──
-   点按 / 拖动「区块不透明度 / 区块模糊 / 框圆角」任一滑块时，弹窗外壳（暗色遮罩 + 其余配置项）
-   渐隐至消失，只留这三个滑块组成的卡片（#infoBlockRangeList）原地浮在预览之上；
-   松开后保持悬浮，点弹窗空白 / Esc / 「完成」退出。
-   注意：滑块不脱离文档流（不改 position），因此拖动不会因为面板搬家而中断；
-   弹窗外壳用 opacity:0 而不是 display:none，布局零位移，滑块不会跳动。 */
-.frame-export-header,
-.frame-export-footer,
-.export-warning,
-.frame-export-controls > *:not(#infoBlockFields),
-#infoBlockFields > *:not(#infoBlockRangeList) {
-  transition: opacity 0.4s ease;
-}
-
-.frame-export-container {
-  transition: background 0.4s ease, border-color 0.4s ease, box-shadow 0.4s ease;
-}
-
-.frame-export-backdrop {
-  transition: opacity 0.4s ease;
-}
-
-/* 三个滑块的容器（常态就是弹窗里的一组控件）。
-   内边距 / 边框在常态与悬浮态保持一致（常态用透明边框占位），确保进入悬浮时滑块一个像素都不移动 */
-.info-block-range-list {
-  position: relative;
-  display: grid;
-  gap: 14px;
-  padding: 14px 18px 16px;
-  border: 1px solid transparent;
-  border-radius: 16px;
-}
-
-/* 悬浮卡片头部（标题 + 正在调整的选项与即时数值 + 完成）：
-   绝对定位在卡片上方，不占布局空间 → 显示/隐藏都不会推动滑块 */
-.info-block-peek-head {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: calc(100% + 10px);
-  display: none;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 14px;
-  border: 1px solid rgba(255, 255, 255, 0.55);
-  border-radius: 12px;
-  background: rgba(250, 247, 240, 0.9);
-  box-shadow: 0 12px 30px rgba(20, 16, 10, 0.24);
-  backdrop-filter: blur(14px) saturate(1.06);
-  -webkit-backdrop-filter: blur(14px) saturate(1.06);
-}
-
-.info-block-peek-head .info-block-peek-title {
-  font-size: 13px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.info-block-peek-head output {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--accent, #c8371e);
-  font-family: var(--font-mono, monospace);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-#exportModal.export-peek .frame-export-backdrop {
-  opacity: 0;
-}
-
-#exportModal.export-peek .frame-export-container {
-  background: transparent;
-  border-color: transparent;
-  box-shadow: none;
-  /* 隐形容器不再拦截对遮罩 / 预览的点击（滑块卡片自身会重新开启） */
-  pointer-events: none;
-}
-
-#exportModal.export-peek .frame-export-header,
-#exportModal.export-peek .frame-export-footer,
-#exportModal.export-peek .export-warning,
-#exportModal.export-peek .frame-export-controls > *:not(#infoBlockFields),
-#exportModal.export-peek #infoBlockFields > *:not(#infoBlockRangeList) {
-  opacity: 0;
-  pointer-events: none;
-}
-
-/* 悬浮卡片：原地浮起（毛玻璃 + 投影）。只改颜色 / 阴影，不动盒模型，滑块零位移 */
-#exportModal.export-peek #infoBlockRangeList {
-  pointer-events: auto;
-  border-color: rgba(255, 255, 255, 0.55);
-  background: rgba(250, 247, 240, 0.88);
-  box-shadow: 0 24px 60px rgba(20, 16, 10, 0.32);
-  backdrop-filter: blur(18px) saturate(1.06);
-  -webkit-backdrop-filter: blur(18px) saturate(1.06);
-}
-
-#exportModal.export-peek .info-block-peek-head {
-  display: flex;
-}
-
-/* 正在调整的选项：标签高亮（只改颜色，不改字重，避免行高变化推动布局） */
-#exportModal.export-peek .info-block-range-field.is-active > .field-label-row {
-  color: var(--accent, #c8371e);
-}
-
-/* 字段占比弹窗 */
-.proportion-container {
-  width: min(360px, calc(100vw - 40px));
-}
-
-.proportion-preview {
-  display: flex;
-  height: 58px;
-  overflow: hidden;
-  border-radius: 9px;
-  border: 1px solid var(--line);
-}
-
-.proportion-preview .proportion-seg {
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  padding-bottom: 5px;
-  overflow: hidden;
-  background: var(--well-bg, #f7f1e6);
-  border-right: 1px solid var(--line);
-  transition: width 0.18s ease;
-}
-
-.proportion-preview .proportion-seg:last-child {
-  border-right: none;
-}
-
-.proportion-preview .proportion-seg span {
-  color: var(--muted);
-  font-family: var(--font-mono, monospace);
-  font-size: 10px;
-  white-space: nowrap;
-}
-
-/* ===== 暗盒图片库选择弹窗 ===== */
-.canister-library-container {
-  width: min(720px, 92vw);
-}
-
-.canister-library-container .frame-export-body {
-  max-height: 60vh;
-  overflow-y: auto;
-}
-
-#canisterLibrarySearch {
-  width: 100%;
-  margin-bottom: 12px;
-}
-
-.canister-library-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
-  gap: 10px;
-}
-
-.canister-library-item {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--r-md, 8px);
-  padding: 8px;
-  cursor: pointer;
-  text-align: left;
-  color: var(--ink);
-  transition: border-color 0.16s ease, background 0.16s ease, transform 0.16s ease;
-}
-
-.canister-library-item:hover,
-.canister-library-item:focus-visible {
-  border-color: var(--accent-line, rgba(224, 164, 88, 0.42));
-  background: var(--surface-2);
-  transform: translateY(-1px);
-  outline: none;
-}
-
-.canister-library-item img {
-  width: 100%;
-  aspect-ratio: 300 / 420;
-  object-fit: contain;
-  background: var(--bg-deep, #0f0c09);
-  border-radius: 4px;
-}
-
-.canister-library-item .cl-name {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ink-bright, #f8f2e4);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.canister-library-item .cl-meta {
-  font-size: 11px;
-  color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.canister-library-status {
-  margin: 10px 0 0;
-  font-size: 12.5px;
-  color: var(--muted);
-  min-height: 1em;
-}
-
-/* ===== 历史操作（撤销/重做） ===== */
-.history-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.history-row .text-button { flex: 1; }
-.history-label {
-  font-size: 12px;
-  color: var(--muted);
-  min-height: 1em;
-  flex: 1 1 100%;
-}
-
-/* ===== 胶卷会话 ===== */
-.roll-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.roll-row .text-button { flex: 1; }
-.roll-current {
-  font-size: 12px;
-  color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 60%;
-}
-.roll-modal-container { width: min(560px, 92vw); }
-.roll-new-row {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 14px;
-}
-.roll-new-row input { flex: 1; min-width: 0; }
-.roll-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.roll-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  padding: 10px 12px;
-  transition: border-color 160ms, background 160ms, transform 160ms;
-}
-.roll-item:hover { border-color: var(--accent-line); }
-.roll-item.is-active { border-color: var(--accent-line); background: var(--accent-dim); }
-.roll-item .roll-name {
-  flex: 1;
-  min-width: 0;
-  color: var(--ink-bright);
-  font-weight: 600;
-  font-size: 14px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.roll-item .roll-meta { font-size: 11.5px; color: var(--faint); flex: none; }
-.roll-item .roll-acts { display: flex; gap: 4px; flex: none; }
-.roll-item .roll-acts button { padding: 3px 9px; font-size: 12px; }
-
-/* ===== 排版预设 ===== */
-.preset-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
-  flex-wrap: wrap;
-}
-.preset-row:last-child { margin-bottom: 0; }
-.preset-row select { flex: 1; min-width: 140px; min-height: 34px; }
-.preset-row input[type="text"] { flex: 1; min-width: 140px; min-height: 34px; }
-.preset-row .text-button { flex: none; }

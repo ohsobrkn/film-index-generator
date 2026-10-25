@@ -195,6 +195,7 @@
       leaderAdvance: pxPerMm * FilmFrame135.FILM_135.frameAdvanceMm,
       showEdgeText: settings.showEdgeText !== false && Boolean(settings.stock.edgeText),
       showSprockets: settings.showSprockets !== false,
+      showStripShadow: settings.showStripShadow !== false,
       imageInSprockets: Boolean(settings.imageInSprockets),
       imageInEdgeText: Boolean(settings.imageInEdgeText),
       is120: false,
@@ -247,6 +248,7 @@
       leaderAdvance: slotW + slotGap,
       showEdgeText: settings.showEdgeText !== false && Boolean(settings.stock.edgeText),
       showSprockets: requestedSprockets,
+      showStripShadow: settings.showStripShadow !== false,
       imageInSprockets: false,
       imageInEdgeText: false,
       is120: true,
@@ -277,12 +279,13 @@
     showSprockets,
     imageInSprockets = false,
     imageInEdgeText = false,
+    showStripShadow,
     tune = DEFAULT_TUNE,
     edgeMarkStartIndex = null,
   }) {
     const format = getFormat(formatId);
     const inputAdapter = getInputAdapter(format.id, inputMode);
-    const settings = { frameW, stock, frameNumber, showEdgeText, showSprockets, imageInSprockets, imageInEdgeText, tune, edgeMarkStartIndex };
+    const settings = { frameW, stock, frameNumber, showEdgeText, showSprockets, imageInSprockets, imageInEdgeText, showStripShadow, tune, edgeMarkStartIndex };
     if (format.id === "135") {
       return {
         ...FilmFrame135.createSingleFrame135Options(settings),
@@ -310,10 +313,9 @@
     const frameX = x + options.stripPadX;
     const frameY = y + options.bandH;
     const rowInfo = {
-      // start 一律表示「照片位序号」：半格裁切两个半格共用一次走片，走片跨度由
-      // FilmFrame135 的 buildRowFrameNumbers 按 edgeMarkSlotSpan 折算，
-      // 这样单帧导出的帧号与索引图里同一张照片的帧号保持一致
-      start: options.edgeMarkStartIndex ?? (options.frameNumber - 1),
+      start: options.edgeMarkStartIndex ?? (options.isCroppedHalfFrame
+        ? (options.frameNumber - 1) * options.edgeMarkSlotSpan
+        : options.frameNumber - 1),
       count: 1,
       capacity: 1,
       leader: false,
@@ -376,7 +378,7 @@
     });
   }
 
-  function renderSingleFrameInBounds(ctx, item, options, bounds = getSingleFrameRenderBounds(options)) {
+  function renderSingleFrameInBounds(ctx, item, options, bounds = getSingleFrameRenderBounds(options, { includeShadow: options.showStripShadow !== false })) {
     return renderSingleFrame(ctx, item, options, { x: bounds.originX, y: bounds.originY });
   }
 

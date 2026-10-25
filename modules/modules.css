@@ -1,0 +1,311 @@
+/* =====================================================================
+   扩展模块样式（与 1.3.0 设计 token 对齐：--surface/--line/--accent/--r-*）
+   仅承载模块自注入 UI 的布局类，不覆盖 1.3.0 任何既有选择器
+   ===================================================================== */
+
+/* 模块区块：沿用 .field 的栅格节奏，追加模块间距 */
+.ext-module {
+  padding-top: 12px;
+  border-top: 1px dashed var(--line);
+}
+
+/* 单行控件组：按钮等宽、自动换行 */
+.ext-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ext-row .text-button {
+  flex: 1;
+}
+
+.ext-row select,
+.ext-row input[type="text"] {
+  flex: 1;
+  min-width: 140px;
+  min-height: 34px;
+}
+
+.ext-hint {
+  flex: 1 1 100%;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* 主题三态图标：仅显示当前模式 */
+.theme-toggle svg {
+  display: none;
+}
+
+.theme-toggle svg.is-current {
+  display: block;
+}
+
+/* =====================================================================
+   主题三态图标（跟随系统 / 浅色 / 暗色）
+   1.3.0 基线按 [data-theme] 只切 sun/moon 两枚图标，此处以更高优先级
+   改为「只显示当前模式图标」，由 modules/theme.js 维护 .is-current
+   ===================================================================== */
+html[data-theme] .theme-toggle svg { display: none !important; }
+html[data-theme] .theme-toggle svg.is-current { display: block !important; }
+
+/* =====================================================================
+   顶部索引信息区块（移植自 1.2.0，选择器与度量保持一一对应）
+   ===================================================================== */
+
+/* 标签行 + 即时数值 */
+.field-label-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.field-label-row output {
+  color: var(--accent, #c8371e);
+  font-family: var(--font-mono, monospace);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 三滑块悬浮（peek）──
+   点按 / 拖动「区块不透明度 / 区块模糊 / 框圆角」任一滑块时，弹窗外壳渐隐，
+   只留三个滑块组成的卡片原地浮在预览之上；滑块不脱离文档流，拖动不中断。 */
+.frame-export-header,
+.frame-export-footer,
+.export-warning,
+.frame-export-controls > *:not(#infoBlockFields),
+#infoBlockFields > *:not(#infoBlockRangeList) {
+  transition: opacity 0.4s ease;
+}
+
+#exportModal .frame-export-container {
+  transition: background 0.4s ease, border-color 0.4s ease, box-shadow 0.4s ease;
+}
+
+#exportModal .frame-export-backdrop {
+  transition: opacity 0.4s ease;
+}
+
+.info-block-range-list {
+  position: relative;
+  display: grid;
+  gap: 14px;
+  padding: 14px 18px 16px;
+  border: 1px solid transparent;
+  border-radius: 16px;
+}
+
+.info-block-peek-head {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 10px);
+  display: none;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 12px;
+  background: rgba(250, 247, 240, 0.9);
+  box-shadow: 0 12px 30px rgba(20, 16, 10, 0.24);
+  backdrop-filter: blur(14px) saturate(1.06);
+  -webkit-backdrop-filter: blur(14px) saturate(1.06);
+}
+
+.info-block-peek-head .info-block-peek-title {
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.info-block-peek-head output {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--accent, #c8371e);
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#exportModal.export-peek .frame-export-backdrop { opacity: 0; }
+
+#exportModal.export-peek .frame-export-container {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  pointer-events: none;
+}
+
+#exportModal.export-peek .frame-export-header,
+#exportModal.export-peek .frame-export-footer,
+#exportModal.export-peek .export-warning,
+#exportModal.export-peek .frame-export-controls > *:not(#infoBlockFields),
+#exportModal.export-peek #infoBlockFields > *:not(#infoBlockRangeList) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+#exportModal.export-peek #infoBlockRangeList {
+  pointer-events: auto;
+  border-color: rgba(255, 255, 255, 0.55);
+  background: rgba(250, 247, 240, 0.88);
+  box-shadow: 0 24px 60px rgba(20, 16, 10, 0.32);
+  backdrop-filter: blur(18px) saturate(1.06);
+  -webkit-backdrop-filter: blur(18px) saturate(1.06);
+}
+
+#exportModal.export-peek .info-block-peek-head { display: flex; }
+
+#exportModal.export-peek .info-block-range-field.is-active > .field-label-row {
+  color: var(--accent, #c8371e);
+}
+
+/* ── 字段占比弹窗 ── */
+.proportion-container { width: min(360px, calc(100vw - 40px)); }
+
+.proportion-preview {
+  display: flex;
+  height: 58px;
+  overflow: hidden;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+}
+
+.proportion-preview .proportion-seg {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 5px;
+  overflow: hidden;
+  background: var(--well-bg, #f7f1e6);
+  border-right: 1px solid var(--line);
+  transition: width 0.18s ease;
+}
+
+.proportion-preview .proportion-seg:last-child { border-right: none; }
+
+.proportion-preview .proportion-seg span {
+  color: var(--muted);
+  font-family: var(--font-mono, monospace);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+/* ── 暗盒尺寸菜单（与 1.3.0 的 .frame-menu 完全同族，仅补组 / 滑块样式）── */
+.frame-menu-group { display: flex; flex-direction: column; }
+.frame-menu-group[hidden] { display: none; }
+.frame-menu-slider { display: grid; gap: 7px; padding: 8px 12px 10px; }
+.frame-menu-slider .field-label-row { font-size: 13px; }
+.frame-menu-slider .field-hint { font-size: 11px; line-height: 1.45; }
+#infoBlockCanisterMenu { min-width: 236px; }
+
+/* ── 暗盒图片库选择弹窗 ── */
+.canister-library-container { width: min(720px, 92vw); }
+
+.canister-library-container .frame-export-body {
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+#canisterLibrarySearch { width: 100%; margin-bottom: 12px; }
+
+.canister-library-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  gap: 10px;
+}
+
+.canister-library-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md, 8px);
+  padding: 8px;
+  cursor: pointer;
+  text-align: left;
+  color: var(--ink);
+  transition: border-color 0.16s ease, background 0.16s ease, transform 0.16s ease;
+}
+
+.canister-library-item:hover,
+.canister-library-item:focus-visible {
+  border-color: var(--accent-line, rgba(224, 164, 88, 0.42));
+  background: var(--surface-2);
+  transform: translateY(-1px);
+  outline: none;
+}
+
+.canister-library-item img {
+  width: 100%;
+  aspect-ratio: 300 / 420;
+  object-fit: contain;
+  background: var(--bg-deep, #0f0c09);
+  border-radius: 4px;
+}
+
+.canister-library-item .cl-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-bright, #f8f2e4);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canister-library-item .cl-meta {
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canister-library-status {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  min-height: 1em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .frame-export-header,
+  .frame-export-footer,
+  .export-warning,
+  #infoBlockFields > *,
+  .proportion-preview .proportion-seg {
+    transition: none;
+  }
+}
+
+/* =====================================================================
+   关于面板：作者信息 + 双入口链接（GitHub / 暗盒图片库）
+   ===================================================================== */
+.about-links {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.about-links .text-button {
+  width: 100%;
+}
+
+/* 关于面板的邮箱链接：沿用主题强调色（默认链接蓝在暗色主题下对比度不足） */
+.about-text a {
+  color: var(--accent);
+  text-decoration-color: var(--accent-line);
+}
+
+.about-text a:hover {
+  color: var(--accent-strong);
+}

@@ -54,14 +54,16 @@
 
   /** 条带底面：投影底层 + 渐变基色 + 斜向光泽（fill 后保持 clip 打开） */
   function beginStripSurface(ctx, x, y, stripW, stripH, options, buildPath) {
-    ctx.save();
-    ctx.shadowColor = "rgba(25, 20, 12, 0.35)";
-    ctx.shadowBlur = Math.round(options.frameW * 0.05);
-    ctx.shadowOffsetY = Math.round(options.frameW * 0.018);
-    buildPath(ctx, x, y, stripW, stripH);
-    ctx.fillStyle = "#131110";
-    ctx.fill();
-    ctx.restore();
+    if (options.showStripShadow !== false) {
+      ctx.save();
+      ctx.shadowColor = "rgba(25, 20, 12, 0.35)";
+      ctx.shadowBlur = Math.round(options.frameW * 0.05);
+      ctx.shadowOffsetY = Math.round(options.frameW * 0.018);
+      buildPath(ctx, x, y, stripW, stripH);
+      ctx.fillStyle = "#131110";
+      ctx.fill();
+      ctx.restore();
+    }
 
     ctx.save();
     buildPath(ctx, x, y, stripW, stripH);
@@ -92,6 +94,26 @@
     ctx.stroke();
   }
 
+  /** 透明示意棋盘格：18px 灰白格，按全局网格锚定，保证多处绘制对齐 */
+  function fillCheckerboard(ctx, x, y, w, h) {
+    const cell = 18;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = "#e3e1db";
+    const startX = Math.floor(x / cell) * cell;
+    const startY = Math.floor(y / cell) * cell;
+    for (let cy = startY; cy < y + h; cy += cell) {
+      for (let cx = startX; cx < x + w; cx += cell) {
+        if ((Math.round(cx / cell) + Math.round(cy / cell)) % 2 !== 0) continue;
+        const px = Math.max(cx, x);
+        const py = Math.max(cy, y);
+        const pw = Math.min(cx + cell, x + w) - px;
+        const ph = Math.min(cy + cell, y + h) - py;
+        ctx.fillRect(px, py, pw, ph);
+      }
+    }
+  }
+
   window.FilmFrameShared = Object.freeze({
     resolveTune,
     roundedRect,
@@ -101,5 +123,6 @@
     buildSingleStripPath,
     beginStripSurface,
     endStripSurface,
+    fillCheckerboard,
   });
 })();
