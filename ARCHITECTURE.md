@@ -141,3 +141,54 @@ film-index-generator-1.3.0-modular/
 | 项 | 内容 | 位置 |
 |---|---|---|
 | A4 页边距锁定 | 用户以 1.2.0 导出截图为基准：页边距在任何页面比例下都必须与「当前比例」同值同比例。改为 `sheetPad` 不参与 A4 余量分配（只拉伸行距），并在选列时用「A4 比例下未填充面积」评分，优先选择本身接近 √2 纵横比的列数。实测 48 / 84 张时三种比例的行距均为 59（零拉伸），24 张时仅竖向 149.8，页边距恒为 76 | `modules/layout.js` |
+
+## 八、工程来源与提交历史（归档说明）
+
+### 8.1 现在的目录分工
+
+| 位置 | 含义 |
+|---|---|
+| **本仓库（原目录名 `film-index-generator-1.2.0`）** | **唯一开发目录**。工作树内容 = v1.3.1（1.3.0 底座 + `modules/`），跟踪 `origin/main`，Push 即触发 GitHub Pages 与 WorkBuddy 托管更新 |
+| `E:/code/film-index-generator-1.3.0-modular` | 已收编归档（2026-10-30 移入回收站）。它的内容与 `main` 完全相同，历史已并入本仓库（见 8.2） |
+| 标签 `v1.2.0` / 提交 `f7704f1` | 1.2.0 系列（A4 真实底片尺寸分页、PDF 导出、胶卷会话、片头朝右、帧号修复）的完整代码，随时可取 |
+
+> 目录名 `film-index-generator-1.2.0` 是历史遗留，**它装的不是 1.2.0**。若需改名，`git` 不受影响（`.git` 自带路径），直接重命名文件夹即可。
+
+### 8.2 提交历史如何保留
+
+`main` 上的 `b530b95`（v1.3.1）是把模块化工程的完整内容**压缩成的一次导入提交**，方便发布与回滚；它背后的 7 个原始开发提交保留在两处：
+
+```
+refs/archive/v130-modular           # 本仓库内的归档引用（不随 push 上传）
+.git/archive/v130-modular-all.bundle # 76MB 全量 bundle（bundle verify = complete history）
+```
+
+7 个提交（新→旧）：
+
+| 提交 | 内容 |
+|---|---|
+| `122a6c3` | 资源目录改回仓库根 `fonts/`、`textures/`（复用已有 blob） |
+| `de0436c` | A4 页边距锁定为当前比例数值 |
+| `105672a` | A4 间距/边距对齐 1.2.0 参数 |
+| `b0cd396` | A4 行距自适应 + 成像覆盖修复 + 关于面板 + 三态图标 |
+| `aac1ea6` | 三态主题修复 + 顶部信息区块与暗盒图片库移植 |
+| `4a06a39` | 血缘描述修正 |
+| `7653d78` | 以 1.3.0 为底座的模块化工程（P0–P1） |
+
+核对过 `refs/archive/v130-modular^{tree}` 与 `main^{tree}` 同为 `1d99dbc…`，即归档引用与 `main` 内容完全一致，可安全用于逐提交 diff。
+
+### 8.3 恢复 / 查看方法
+
+```bash
+# 直接看某个提交的改动
+git show 7653d78 --stat
+git diff 4a06a39 aac1ea6 -- modules/
+
+# 把归档引用变成普通分支（需要时）
+git branch v130-modular refs/archive/v130-modular
+
+# 万一本仓库被重建、归档引用丢失，从 bundle 恢复
+git fetch .git/archive/v130-modular-all.bundle refs/heads/master:refs/archive/v130-modular
+```
+
+**注意**：`refs/archive/*` 属于本地引用，`git push` 默认不会上传；`bundle` 位于 `.git/` 内也不会入库。若需异地备份，请把该 bundle 复制到仓库之外。
