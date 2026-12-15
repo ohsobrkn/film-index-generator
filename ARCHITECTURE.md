@@ -1,9 +1,9 @@
 # 模块化扩展架构（以原作者 1.3.0 为底座）
 
 > 目标：在**不改写 1.3.0 功能语义**的前提下，把我方新功能以独立模块挂载；
-> 上游升级时搜索 `MERGE HOOK` 即可定位全部改动。
+> 上游升级时先搜索 `MERGE HOOK` 定位模块衔接点，再核对主程序与样式的改动。当前性能、界面及验证记录见[双站优化说明](docs/optimization-2026-12-15.md)。
 >
-> 血缘实测（当前）：`app.js` 6627 → 6698 行，**删除/替换行仅 4 处**（computeLayout 签名包一层、
+> 首次模块化合并时的历史记录。`app.js` 6627 → 6698 行，**删除/替换行仅 4 处**（computeLayout 签名包一层、
 > removeItem/clearAll 的释放改为"可延迟释放"、createExportPageLayout 叠加内部预留），
 > 其余均为新增的 `MERGE HOOK` 区块；`styles.css` 与上游逐字节一致；
 > `index.html` 仅 +1 `<link>`、+9 `<script>`、+1 枚主题图标（跟随系统）。
@@ -12,10 +12,10 @@
 
 ```
 film-index-generator-1.3.0-modular/
-├── app.js                     # 1.3.0 原文（仅 15 处 MERGE HOOK）
-├── index.html                 # 1.3.0 原文（仅 link/script 与三态图标）
-├── styles.css                 # 1.3.0 原文（未改动）
-├── film-frame*.js             # 1.3.0 原文（未改动）
+├── app.js                     # 导入、照片编辑、预览与导出
+├── index.html                 # 主界面、导出弹窗与脚本入口
+├── styles.css                 # 主题、控件及响应式排版
+├── film-frame*.js             # 胶片绘制与共享画布工具
 ├── gsap-ui.js / optical-loupe.js / print-physical.js / baidu-pan-config.js
 ├── fonts/                     # FOT-MatissePro 6 字重（信息区块模块按需加载）
 ├── textures/                  # kraft / parchment 做旧纸张贴图
@@ -25,15 +25,19 @@ film-index-generator-1.3.0-modular/
 │   ├── loupe.js               # ② 观片台鼠标灵敏度 1/mag ✅
 │   ├── history.js             # ③ 撤销 / 重做（延迟释放）✅
 │   ├── presets.js             # ④ 排版预设 ✅
-│   ├── infoblock.js           # ⑤ 顶部索引信息区块（含暗盒图 / 磁吸 / peek）✅
+│   ├── infoblock.js           # ⑤ 信息栏设置、缩略预览与绘制 ✅
 │   ├── canister.js            # ⑥ 胶卷暗盒图片库选择器 ✅
+│   ├── canister-search.js     # 选择器与独立图库共用的检索规则
+│   ├── film-edge-art.js       # 仿真边字与实扫轮廓
+│   ├── film-edges.js          # 仿真型号、画幅参数、按型号保存与边字绘制
+│   ├── png-scanlines.js       # 原图级分块 PNG 的 RGB / RGBA 扫描行
 │   ├── layout.js              # ⑦ A4 真实尺寸 / 单张A4 / PDF（契约就绪，待填充）
 │   ├── rolls.js               # ⑧ 胶卷会话（契约就绪，待填充）
 │   └── modules.css            # 模块自注入 UI 的样式（仅 .ext-*/信息区块/暗盒库/图标）
 ├── workers/  test/  docs/      # 我方工程化资源（1.3.0 Release 包不含）
 ```
 
-**禁用某个功能**：注释掉 `index.html` 中对应 `<script src="modules/xxx.js">` 即可，其余模块与 1.3.0 不受影响。
+**模块依赖**  `film-edge-art.js` 和 `film-edges.js` 按此顺序在 `app.js` 之前加载。`resolveStock()` 合并当前型号参数，预览与导出共享解析后的配置。`png-scanlines.js` 是大图流式导出的依赖。暗盒选择器需要 `canister-search.js` 和 `infoblock.js`。停用扩展时请同时检查调用方。
 
 ## 二、模块划分与耦合边界
 
@@ -43,7 +47,7 @@ film-index-generator-1.3.0-modular/
 | `loupe` | 灵敏度纯函数 `1/mag`（1x 保持原参） | 无 | 否（覆盖 H9 变量） |
 | `history` | 快照 / 延迟释放 / 快捷键 / UI 自注入 | `FilmRuntime` | 否（H8 系列） |
 | `presets` | 侧栏值收集 / 应用 / JSON 导入导出 | 无（`.step-body` + localStorage） | 否 |
-| `infoblock` | 信息区块布局预留、绘制、全部外观参数、字段占比、暗盒图与缩放磁吸、三滑块 peek、暗盒菜单 | `FilmRuntime`（TUNE / scheduleRender / showNotice / state） | 否（H3/H4/H5/H6） |
+| `infoblock` | 左栏信息栏设置、字段、暗盒、模板与材质、布局预留、缩略预览和导出资源准备 | `FilmRuntime`、`FilmFrameShared` | H3/H4/H5 和 `prepareExport` |
 | `canister` | 暗盒库数据源（Pages→raw→jsDelivr）、分词 AND 搜索、应用原图 | `infoblock.setCanisterImage` | 否（无钩子） |
 | `layout` | A4 竖向/横向 行距与页边自适应（已实现）、A4 真实尺寸分页 / 单张A4 / PDF（待填充） | helpers（H6 注入） | 否（H6） |
 | `rolls` | IndexedDB 照片 + 配置、自动保存 | `FilmRuntime.loadFiles` + `presets` | 否 |
@@ -61,8 +65,8 @@ film-index-generator-1.3.0-modular/
 | H1 | IIFE 末尾 | 暴露 `FilmRuntime` + 触发 `FilmModules.init()` | ~22 行 |
 | H3 | `computeLayout` | 分发器 → 模块可接管布局（区块预留 / A4 分页） | 4 行 |
 | H4 | `paintIndex` 行循环前 | 分发器 → 叠加绘制（信息区块 / 纸面） | 2 行 |
-| H5 | `render()` 开头 | 广播 `beforeRender`（复位预览倍率） | 2 行 |
-| H6 | `getExportRenderLayout` | 分发器 → 模块可提供 A4/单张A4 布局；infoblock 用其记录导出倍率 | 10 行 |
+| H5 | `render()` 开头 | 广播 `beforeRender`，清空照片时同步收起信息栏缩略图 | 2 行 |
+| H6 | `getExportRenderLayout` | 分发器允许模块提供 A4 布局，信息栏使用 `options.renderScale` | 10 行 |
 | H6b | `createExportPageLayout` | 页面居中偏移叠加内容内部预留（`contentX/contentY`） | 2 行（等价替换） |
 | H7 | `openExportModal` | 导出增强 UI 状态同步 | 2 行 |
 | H8a–c | `reorderItems` / `removeItem` / `loadFiles` | 变更前记录历史 | 各 2 行 |
@@ -78,10 +82,10 @@ film-index-generator-1.3.0-modular/
 
 | 功能 | 1.2.0 | 本工程 | 位置 |
 |---|---|---|---|
-| 顶部信息区块（4 模板 × 8 材质 / 羽化 / 圆角 / 字重 / 占比） | ✅ | ✅ | `modules/infoblock.js` |
+| 顶部信息区块（5 模板 × 8 材质 / 羽化 / 圆角 / 字重 / 占比） | 4 模板 | ✅ | `modules/infoblock.js` |
 | 暗盒图（左右位置、50%–300% 缩放、等宽磁吸、点图弹菜单） | ✅ | ✅ | `modules/infoblock.js` |
 | 暗盒图片库选择器（Pages 实时源 + 分词 AND 搜索） | ✅ | ✅ | `modules/canister.js` |
-| 三滑块悬浮 peek | ✅ | ✅ | `modules/infoblock.js` + `modules.css` |
+| 信息栏实时预览 | 滑块悬浮预览 | 侧栏缩略预览 | `modules/infoblock.js` + `modules.css` |
 | 120 画幅区块等比自适应 | ✅ | ✅ | `infoblock.computeLayout` |
 | 主题三态（跟随系统 / 浅 / 暗） | ✅ | ✅ | `modules/theme.js` |
 | 观片台灵敏度线性 `1/mag` | ✅ | ✅ | `modules/loupe.js` |
@@ -103,7 +107,7 @@ film-index-generator-1.3.0-modular/
 2. **接线**：在对应钩子内实现同名方法（注册表分发器已就位），缺省返回 `undefined` 保证回退。
 3. **UI 自注入**：优先复用 `.field / .checkbox-row / .text-button / .frame-export-*` 与设计 token。
 4. **验证**：模块级断言 + 1.3.0 基线回归（步骤徽标 / 打印 / 透明背景 / 单帧导出）。
-5. **血缘复核**：`git diff` 上游应只新增 `MERGE HOOK` 区块与 link/script。
+5. **合并复核**  通过 `git diff` 检查模块衔接点、导入与导出流程以及响应式样式。
 
 ### 剩余模块迁移清单
 
@@ -113,7 +117,7 @@ film-index-generator-1.3.0-modular/
 - **rolls**：IndexedDB `haidai-rolls`（rolls + blobs），`saveRollTo` / `openRoll`（经 `FilmRuntime.loadFiles`
   恢复照片）/ `scheduleRollAutosave` / 卷列表弹窗。
 
-## 六、验证方式（当前结果）
+## 六、首次模块合并的历史验证
 
 | 层级 | 方法 | 结果 |
 |---|---|---|

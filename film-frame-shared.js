@@ -68,6 +68,11 @@
     ctx.save();
     buildPath(ctx, x, y, stripW, stripH);
     ctx.clip();
+    if (window.FilmEdges?.enabled(options)) {
+      ctx.fillStyle = "#000";
+      ctx.fillRect(x, y, stripW, stripH);
+      return;
+    }
     const baseGradient = ctx.createLinearGradient(0, y, 0, y + stripH);
     baseGradient.addColorStop(0, "#231e19");
     baseGradient.addColorStop(0.12, "#161311");
@@ -88,6 +93,7 @@
   /** 条带收尾：闭合 beginStripSurface 的 save/clip，并描一圈高光描边 */
   function endStripSurface(ctx, x, y, stripW, stripH, options, buildPath) {
     ctx.restore();
+    if (window.FilmEdges?.enabled(options)) return;
     buildPath(ctx, x + 0.5, y + 0.5, stripW - 1, stripH - 1);
     ctx.strokeStyle = "rgba(255, 248, 230, 0.07)";
     ctx.lineWidth = 1;
@@ -114,7 +120,39 @@
     }
   }
 
+  // 没有 Canvas filter 的浏览器，用三次可分离盒式模糊近似高斯。
+  // 只处理缩小后的材质层，边缘延伸首末像素。
+  function blurSurface(context, sigma) {
+    if (sigma < 0.5) return;
+    const { width, height } = context.canvas;
+    const image = context.getImageData(0, 0, width, height);
+    const scratch = new Uint8ClampedArray(image.data.length);
+    const radius = Math.max(1, Math.round(sigma - 0.5));
+    const span = 2 * radius + 1;
+    function pass(source, target, length, lines, step, pitch) {
+      for (let line = 0; line < lines; line++) {
+        const offset = line * pitch;
+        for (let ch = 0; ch < 4; ch++) {
+          const start = offset + ch;
+          let total = source[start] * (radius + 1);
+          for (let i = 1; i <= radius; i++) total += source[start + Math.min(i, length - 1) * step];
+          for (let i = 0; i < length; i++) {
+            target[start + i * step] = total / span;
+            total += source[start + Math.min(length - 1, i + radius + 1) * step]
+              - source[start + Math.max(0, i - radius) * step];
+          }
+        }
+      }
+    }
+    for (let p = 0; p < 3; p++) {
+      pass(image.data, scratch, width, height, 4, width * 4);
+      pass(scratch, image.data, height, width, width * 4, 4);
+    }
+    context.putImageData(image, 0, 0);
+  }
+
   window.FilmFrameShared = Object.freeze({
+    blurSurface,
     resolveTune,
     roundedRect,
     deterministicNoise,

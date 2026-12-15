@@ -35,8 +35,9 @@
     var btn = document.getElementById("themeToggle");
     if (!btn) return;
     var label = mode === "auto" ? "主题：跟随系统" : (mode === "light" ? "主题：浅色" : "主题：暗色");
+    btn.removeAttribute("aria-pressed");
     btn.setAttribute("aria-label", label);
-    btn.title = label;
+    btn.title = label + " · 切换到" + ({ auto: "浅色", light: "暗色", dark: "跟随系统" })[mode];
     // 1.3.0 的按钮只含 sun / moon 两枚图标，本模块补 icon-auto（跟随系统）；
     // 显示规则由 modules.css 的 `.is-current` 唯一决定
     ["auto", "light", "dark"].forEach(function (m) {

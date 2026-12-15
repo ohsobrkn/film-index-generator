@@ -145,6 +145,8 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     nextId: 1,
     dragId: null,
     previewZoom: Number(zoomRange.value) / 100,
+    fitPreview: false,
+    isImporting: false,
     // 画布交互：预览帧的命中区域、画布拖拽状态
     frameRects: [],
     selectedFrameIds: new Set(),
@@ -236,6 +238,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
   };
 
   const BUILTIN_STOCKS = [
+    ...window.FilmEdges.stocks,
     // Kodak 彩色负片
     { id: "kodak-portra-400", name: "Kodak Portra 400", edgeText: "KODAK PORTRA 400", process: "C-41" },
     { id: "kodak-portra-800", name: "Kodak Portra 800", edgeText: "KODAK PORTRA 800", process: "C-41" },
@@ -401,6 +404,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
   const MAX_CANVAS_AREA = 16384 * 16384;
   const EXPORT_TILE_SIDE = 8192;
   const PNG_MAX_DIMENSION = 0x7fffffff;
+  let previewBackdrop = null;
 
   // 观片器倍率（相对预览显示尺寸的线性放大）无极调节区间
   const LOUPE_MIN_MAGNIFICATION = 1;
@@ -442,18 +446,17 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
 
   // ---- 文件导入事件绑定 ----
 
+  if (window.matchMedia("(max-width: 860px)").matches) {
+    document.querySelectorAll(".steps > details:not(#stepSource)").forEach((panel) => { panel.open = false; });
+  }
+
   fileInput.addEventListener("change", async (event) => {
     const insertBeforeId = fileInput.getAttribute("data-insert-before");
     fileInput.removeAttribute("data-insert-before");
 
     const files = Array.from(event.target.files || []);
-    if (!files.length) {
-      fileInput.value = "";
-      return;
-    }
-
-    await loadFiles(files, insertBeforeId ? Number(insertBeforeId) : null);
     fileInput.value = "";
+    if (files.length) await loadFiles(files, insertBeforeId ? Number(insertBeforeId) : null);
   });
 
   let fileDragDepth = 0;
@@ -565,8 +568,6 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     showStripShadow,
     columnsSelect,
     frameWidthInput,
-    formatSelect,
-    jpgQuality,
   ].forEach((control) => {
     control.addEventListener("input", scheduleRender);
     control.addEventListener("change", scheduleRender);
@@ -608,7 +609,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
   }
 
   function updateExportMemoryWarning() {
-    const items = getSortedItems();
+    const items = state.items;
     if (!items.length) { exportMemoryWarning.textContent = ""; return; }
 
     let layout;
@@ -633,7 +634,9 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     const memoryWarningThreshold = 500 * 1024 * 1024;
     const preset = exportPagePreset.value;
     const orientation = preset.endsWith("-landscape") ? "横向" : "竖向";
-    if (estimatedPeakBytes > memoryWarningThreshold) {
+    if (!exportPhysical.checked && exportScale.value === "full" && shouldStreamPng(layout)) {
+      exportMemoryWarning.textContent = `分块无损导出 · ${layout.canvasW.toLocaleString()} × ${layout.canvasH.toLocaleString()} px`;
+    } else if (estimatedPeakBytes > memoryWarningThreshold) {
       exportMemoryWarning.textContent = `⚠ 导出约需 ${estimatedPeakMB}MB 内存，老旧设备可能闪退，建议降低导出质量或减少照片`;
     } else if (preset !== "free") {
       const physicalPrefix = exportPhysical.checked ? "真实尺寸 · " : "";
@@ -644,7 +647,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
   }
 
   function updatePhysicalReadout() {
-    const items = getSortedItems();
+    const items = state.items;
     if (!items.length) {
       physicalReadoutSize.textContent = "—";
       physicalReadoutDetail.textContent = "请先添加照片";
@@ -699,6 +702,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
   function closeExportModal() {
     exportModal.hidden = true;
     document.body.style.overflow = "";
+    exportButton.focus({ preventScroll: true });
   }
 
   exportScale.addEventListener("change", updateExportFormatControls);
@@ -727,15 +731,18 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
   });
 
   zoomRange.addEventListener("input", () => {
+    state.fitPreview = false;
     setPreviewZoom(Number(zoomRange.value) / 100);
   });
 
   zoomOut.addEventListener("click", () => {
-    setPreviewZoom(clamp(state.previewZoom - 0.1, 0.25, 2));
+    state.fitPreview = false;
+    setPreviewZoom(state.previewZoom - (state.previewZoom <= 0.15 ? 0.02 : 0.1));
   });
 
   zoomIn.addEventListener("click", () => {
-    setPreviewZoom(clamp(state.previewZoom + 0.1, 0.25, 2));
+    state.fitPreview = false;
+    setPreviewZoom(state.previewZoom + (state.previewZoom < 0.15 ? 0.02 : 0.1));
   });
 
   zoomFit.addEventListener("click", fitPreviewToViewport);
@@ -754,9 +761,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
 
   function hasOpenModal() {
     return (
-      !exportModal.hidden ||
-      !frameExportModal.hidden ||
-      !cropModal.hidden ||
+      Boolean(document.querySelector('[role="dialog"]:not([hidden])')) ||
       Boolean(BaiduPanIntegration?.browserModal && !BaiduPanIntegration.browserModal.hidden)
     );
   }
@@ -871,7 +876,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     const styles = getComputedStyle(previewWrap);
     const availableWidth = Math.max(1, previewWrap.clientWidth - parseFloat(styles.paddingLeft) - parseFloat(styles.paddingRight));
     const availableHeight = Math.max(1, previewWrap.clientHeight - parseFloat(styles.paddingTop) - parseFloat(styles.paddingBottom));
-    setPreviewZoom(Math.min(availableWidth / previewCanvas.width, availableHeight / previewCanvas.height, 2), 0.05, false);
+    setPreviewZoom(Math.min(availableWidth / previewCanvas.width, availableHeight / previewCanvas.height, 2), 0.01, false);
     if (restoreCanvasAnchor(anchor)) return;
     previewWrap.scrollLeft = Math.max(0, (previewWrap.scrollWidth - previewWrap.clientWidth) / 2);
     previewWrap.scrollTop = Math.max(0, (previewWrap.scrollHeight - previewWrap.clientHeight) / 2);
@@ -923,7 +928,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     document.body.classList.remove("is-loupe-focus");
     if (document.pointerLockElement === previewCanvas) document.exitPointerLock();
     if (restoreView && Number.isFinite(focusPan?.previewZoom)) {
-      setPreviewZoom(focusPan.previewZoom, 0.05, false);
+      setPreviewZoom(focusPan.previewZoom, 0.01, false);
     }
     if (restoreView) restoreCanvasAnchor(anchor);
     resizeLoupe();
@@ -1054,7 +1059,8 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     syncLightTableControls();
     render();
     if (session) {
-      setPreviewZoom(session.previewZoom);
+      if (state.fitPreview) fitPreviewToViewport();
+      else setPreviewZoom(session.previewZoom);
       if (anchor) {
         const center = previewViewportCenter();
         anchor.clientX = center.clientX;
@@ -1288,8 +1294,8 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     const prevCanvas = activeCanvas;
     const prevCtx = ctx;
     try {
-      tile.width = T;
-      tile.height = T;
+      if (tile.width !== T) tile.width = T;
+      if (tile.height !== T) tile.height = T;
       const tileCtx = tile.getContext("2d");
       if (!tileCtx) return null;
       activeCanvas = tile;
@@ -1581,7 +1587,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
   }
 
   function onCanvasPointerDown(event) {
-    if (event.button !== 0 || !state.items.length) return;
+    if (event.button !== 0 || !state.items.length || state.isExporting) return;
     if (state.lightTable.active) {
       event.preventDefault();
       // 触屏：双指进入捏合变倍；单指走轻点→平移，附长按选帧计时
@@ -1889,23 +1895,41 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
 
   // 拖拽落点：先固化当前显示顺序并切到自定义模式，再移动
   function moveItemToIndex(itemId, dropIndex) {
-    solidifyCustomOrder();
-    const fromIndex = state.items.findIndex((item) => item.id === itemId);
+    const order = getSortedItems();
+    const fromIndex = order.findIndex((item) => item.id === itemId);
     if (fromIndex < 0) return;
     let toIndex = dropIndex;
     if (fromIndex < toIndex) toIndex -= 1;
     toIndex = clamp(toIndex, 0, state.items.length - 1);
     if (toIndex === fromIndex) return;
+    window.FilmModules?.history?.record?.("调整照片顺序");
+    solidifyCustomOrder(order);
     const [moved] = state.items.splice(fromIndex, 1);
     state.items.splice(toIndex, 0, moved);
   }
 
-  function solidifyCustomOrder() {
-    state.items = getSortedItems();
+  function solidifyCustomOrder(order = getSortedItems()) {
+    state.items = order;
     reverseSort.checked = false;
     state.sortRequestGeneration += 1;
     sortControls.forEach((input) => { input.disabled = false; });
     setSortMode("custom");
+  }
+
+  function restorePhotoOrder(snapshot) {
+    state.reprocessGeneration += 1;
+    state.sortRequestGeneration += 1;
+    sortControls.forEach((input) => { input.disabled = false; });
+    state.items = snapshot.refs.slice();
+    state.backgroundItemId = snapshot.background;
+    reverseSort.checked = snapshot.reverse;
+    setSortMode(snapshot.sortMode);
+    updateBackgroundControls();
+    if (state.items.some((item) => item.autoTurns !== getAutoTurnsForSource(item.editSource || item.originalSource))) {
+      return rebuildAllItemSources();
+    }
+    render();
+    renderPhotoList();
   }
 
   function isHalfFrameMode() {
@@ -2103,8 +2127,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
       thumbUrl: URL.createObjectURL(file),
       ownsThumbUrl: true,
     };
-    await rebuildItemSource(item, item.editVersion);
-    return item;
+    return prepareImportedItem(item);
   }
 
   async function readRemotePreview(descriptor, blob) {
@@ -2140,8 +2163,17 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
         revision: 0,
       },
     };
-    await rebuildItemSource(item, item.editVersion);
-    return item;
+    return prepareImportedItem(item);
+  }
+
+  async function prepareImportedItem(item) {
+    try {
+      await rebuildItemSource(item, item.editVersion);
+      return item;
+    } catch (error) {
+      releaseItem(item);
+      throw error;
+    }
   }
 
   function mimeTypeForRemoteFile(descriptor, responseType) {
@@ -2629,6 +2661,8 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     return document.querySelector("input[name='sortMode']:checked").value;
   }
 
+  const filenameCollator = new Intl.Collator("zh-Hans-CN", { numeric: true });
+
   function getSortedItems() {
     const sortMode = getSortMode();
     const direction = reverseSort.checked ? -1 : 1;
@@ -2640,8 +2674,8 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
       const timeB = b.taken ?? b.modified;
       const result =
         sortMode === "time"
-          ? timeA - timeB || a.name.localeCompare(b.name, "zh-Hans-CN", { numeric: true })
-          : a.name.localeCompare(b.name, "zh-Hans-CN", { numeric: true }) || timeA - timeB;
+          ? timeA - timeB || filenameCollator.compare(a.name, b.name)
+          : filenameCollator.compare(a.name, b.name) || timeA - timeB;
       return result * direction;
     });
   }
@@ -2738,6 +2772,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     setStepChip(stepChipAdvanced, `尺寸 ${frameWidthInput.value}`, true);
   }
   function render() {
+    window.clearTimeout(state.renderTimer);
     /* ===== MERGE HOOK: H5 before render（字体预热 / 模块状态刷新） ===== */
     window.FilmModules?.beforeRender?.();
     updateStepChips();
@@ -2749,9 +2784,11 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     pruneSelectedFrames();
     const options = getRenderOptions(1);
     const items = getSortedItems();
-    drawIndex(items, options);
+    const layout = computeLayout(items.length, options);
+    const widthChanged = previewCanvas.width !== layout.canvasW;
+    drawLayout(items, options, layout);
 
-    const rowCount = buildRows(items.length, options).length;
+    const rowCount = layout.rows.length;
     statusTitle.textContent = `${rowCount} 行索引已生成`;
     imageCounter.textContent = `${items.length} 张`;
     emptyState.classList.add("is-hidden");
@@ -2760,11 +2797,13 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     state.renderedItemCount = items.length;
     previewWrap.classList.remove("is-empty", "is-loading");
     if (itemCountChanged) playCanvasSettle();
-    exportButton.disabled = state.isExporting && !state.exportHydrationItems;
+    // 导出期间由各阶段控制取消按钮，字体加载等异步重绘不得覆盖它。
+    if (!state.isExporting) exportButton.disabled = state.isImporting;
     syncFrameSelectionControls();
     if (state.lightTable.active) state.lightTable.sortedItems = items;
     syncLightTableControls();
-    applyPreviewZoom();
+    if (state.fitPreview && !state.lightTable.active && (widthChanged || itemCountChanged)) fitPreviewToViewport();
+    else applyPreviewZoom();
   }
 
   function getFullResolutionScale(items) {
@@ -2851,91 +2890,24 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     return Math.max(1, Math.min(remainingHeight, Math.floor(PNG_BAND_BYTES / rowBytes)));
   }
 
-  function copyTileToScanlines(imageData, scanlines, fullWidth, tileX, tileWidth, bandHeight, bytesPerPixel = 4) {
-    const source = imageData.data;
-    const rowStride = fullWidth * bytesPerPixel + 1;
-    for (let y = 0; y < bandHeight; y += 1) {
-      let sourceOffset = y * tileWidth * 4;
-      let targetOffset = y * rowStride + 1 + tileX * bytesPerPixel;
-      for (let x = 0; x < tileWidth; x += 1) {
-        for (let b = 0; b < bytesPerPixel; b += 1) {
-          scanlines[targetOffset + b] = source[sourceOffset + b];
-        }
-        sourceOffset += 4;
-        targetOffset += bytesPerPixel;
-      }
-    }
-  }
-
-  function applyPngPaethFilter(scanlines, width, height, previousRow = null, bytesPerPixel = 3) {
-    const pixelBytes = width * bytesPerPixel;
-    const rowStride = pixelBytes + 1;
-    let prior = previousRow || new Uint8Array(pixelBytes);
-    let current = new Uint8Array(pixelBytes);
-
-    for (let y = 0; y < height; y += 1) {
-      const rowStart = y * rowStride;
-      current.set(scanlines.subarray(rowStart + 1, rowStart + rowStride));
-      scanlines[rowStart] = 4;
-      for (let x = 0; x < pixelBytes; x += 1) {
-        const left = x >= bytesPerPixel ? current[x - bytesPerPixel] : 0;
-        const up = prior[x];
-        const upLeft = x >= bytesPerPixel ? prior[x - bytesPerPixel] : 0;
-        scanlines[rowStart + 1 + x] =
-          (current[x] - getPngPaethPredictor(left, up, upLeft)) & 0xff;
-      }
-      const swap = prior;
-      prior = current;
-      current = swap;
-    }
-
-    return prior;
-  }
-
-  function getPngPaethPredictor(left, up, upLeft) {
-    const prediction = left + up - upLeft;
-    const leftDistance = Math.abs(prediction - left);
-    const upDistance = Math.abs(prediction - up);
-    const upLeftDistance = Math.abs(prediction - upLeft);
-    if (leftDistance <= upDistance && leftDistance <= upLeftDistance) return left;
-    return upDistance <= upLeftDistance ? up : upLeft;
-  }
-
-  async function renderPngBandRaw(items, options, layout, bandY, bandHeight, bytesPerPixel = 3) {
+  function renderPngBand(items, options, layout, bandY, bandHeight, bytesPerPixel, canvas, tileCtx) {
     const rowBytes = layout.canvasW * bytesPerPixel + 1;
     const scanlines = new Uint8Array(rowBytes * bandHeight);
     const previousCanvas = activeCanvas;
     const previousCtx = ctx;
-    const blurBleed = options.backgroundEnabled
-      ? Math.ceil(options.backgroundBlurPx * 3 + 2)
-      : 0;
     for (let x = 0; x < layout.canvasW; x += EXPORT_TILE_SIDE) {
       if (state.exportCancelled) throw new DOMException("Export cancelled", "AbortError");
       const tileWidth = Math.min(EXPORT_TILE_SIDE, layout.canvasW - x);
-      const renderX = Math.max(0, x - blurBleed);
-      const renderY = Math.max(0, bandY - blurBleed);
-      const renderRight = Math.min(layout.canvasW, x + tileWidth + blurBleed);
-      const renderBottom = Math.min(layout.canvasH, bandY + bandHeight + blurBleed);
-      const renderBounds = {
-        x: renderX,
-        y: renderY,
-        width: renderRight - renderX,
-        height: renderBottom - renderY,
-      };
-      const canvas = document.createElement("canvas");
-      const tileCtx = canvas.getContext("2d", { willReadFrequently: true });
-      if (!tileCtx) throw new Error("Canvas 2D context unavailable");
+      const renderBounds = { x, y: bandY, width: tileWidth, height: bandHeight };
       activeCanvas = canvas;
       ctx = tileCtx;
       try {
         drawLayout(items, options, layout, renderBounds);
-        const pixels = tileCtx.getImageData(x - renderX, bandY - renderY, tileWidth, bandHeight);
-        copyTileToScanlines(pixels, scanlines, layout.canvasW, x, tileWidth, bandHeight, bytesPerPixel);
+        const pixels = tileCtx.getImageData(0, 0, tileWidth, bandHeight);
+        FilmPng.copySubTile(pixels, scanlines, layout.canvasW, x, bytesPerPixel);
       } finally {
         activeCanvas = previousCanvas;
         ctx = previousCtx;
-        canvas.width = 1;
-        canvas.height = 1;
       }
     }
     return scanlines;
@@ -2958,7 +2930,10 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     const reader = compression.readable.getReader();
     const pngParts = [PNG_SIGNATURE, createPngHeader(layout.canvasW, layout.canvasH, bytesPerPixel === 4 ? 6 : 2)];
     let pngBytes = PNG_SIGNATURE.byteLength + 25;
-    let previousRow = null;
+    const canvas = document.createElement("canvas");
+    const tileCtx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!tileCtx) throw new Error("Canvas 2D context unavailable");
+    let streamError;
     const consumeCompressed = (async () => {
       while (true) {
         if (state.exportCancelled) throw new DOMException("Export cancelled", "AbortError");
@@ -2969,7 +2944,10 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
         pngBytes += chunk.byteLength;
         if (pngBytes > MAX_STREAMED_PNG_BYTES) throw new Error("PNG_FILE_TOO_LARGE");
       }
-    })();
+    })().catch((error) => {
+      streamError = error;
+      return reader.cancel(error).catch(() => {});
+    });
 
     exportButton.disabled = false;
     try {
@@ -2979,14 +2957,15 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
         const percent = Math.floor((y / layout.canvasH) * 100);
         exportButton.textContent = `取消导出（${percent}%）`;
         statusTitle.textContent = `正在无损压缩原图级 PNG ${percent}%`;
-        const scanlines = await renderPngBandRaw(items, options, layout, y, bandHeight, bytesPerPixel);
-        previousRow = applyPngPaethFilter(scanlines, layout.canvasW, bandHeight, previousRow, bytesPerPixel);
+        const scanlines = renderPngBand(items, options, layout, y, bandHeight, bytesPerPixel, canvas, tileCtx);
         await writer.write(scanlines);
+        if (streamError) throw streamError;
         y += bandHeight;
         await new Promise((resolve) => window.setTimeout(resolve, 0));
       }
       await writer.close();
       await consumeCompressed;
+      if (streamError) throw streamError;
       if (state.exportCancelled) throw new DOMException("Export cancelled", "AbortError");
       pngParts.push(createPngChunk("IEND"));
       const blob = new Blob(pngParts, { type: "image/png" });
@@ -3004,7 +2983,9 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
       try {
         await reader.cancel(error);
       } catch {}
-      throw error;
+      throw streamError || error;
+    } finally {
+      canvas.width = canvas.height = 1;
     }
   }
 
@@ -3057,6 +3038,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
   }
 
   function setSourceEditingLocked(locked) {
+    for (const panel of document.querySelectorAll("#stepInfo, #ext-preset-row")) panel.inert = locked;
     frameAspect.disabled = locked;
     wideSpecSelect.disabled = locked || !is135WideFormat();
     backgroundStyle.disabled = locked;
@@ -3141,7 +3123,6 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
       const items = await prepareArtworkSources();
       if (!items) return;
 
-      render();
       exportButton.textContent = "正在导出...";
       exportButton.disabled = true;
 
@@ -3153,6 +3134,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
         return;
       }
       const { isPhysical, isFullResolution, options, layout, meta, sizeLabel } = plan;
+      await window.FilmModules?.infoblock?.prepareExport?.(options);
 
       // 预估内存占用：RGBA 原始像素 + 编码缓冲（约 1.5–2 倍）
       const estimatedPixelBytes = layout.canvasW * layout.canvasH * 4;
@@ -3160,21 +3142,15 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
       const estimatedPeakMB = Math.round(estimatedPeakBytes / 1024 / 1024);
       const memoryWarningThreshold = 500 * 1024 * 1024; // 500MB 阈值
 
-      if (estimatedPeakBytes > memoryWarningThreshold) {
+      const stream = isFullResolution && shouldStreamPng(layout);
+      if (!stream && estimatedPeakBytes > memoryWarningThreshold) {
         showNotice(
           `导出约需 ${estimatedPeakMB}MB 内存，如遇闪退请降低导出质量或减少照片数量`,
           5000,
         );
       }
 
-      const exceedsCanvasLimit =
-        !Number.isFinite(layout.canvasW) ||
-        !Number.isFinite(layout.canvasH) ||
-        layout.canvasW <= 0 ||
-        layout.canvasH <= 0 ||
-        layout.canvasW > MAX_CANVAS_SIDE ||
-        layout.canvasH > MAX_CANVAS_SIDE ||
-        layout.canvasW * layout.canvasH > MAX_CANVAS_AREA;
+      const exceedsCanvasLimit = exceedsCanvasLimits(layout.canvasW, layout.canvasH);
       const mimeType = isFullResolution ? "image/png" : formatSelect.value;
       if (mimeType === "image/jpeg" && options.backgroundMode === "transparent") {
         showNotice("JPG 不支持透明背景，本次按纯白底导出");
@@ -3183,7 +3159,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
       const quality = Number(jpgQuality.value) / 100;
       const extension = mimeType === "image/jpeg" ? "jpg" : "png";
 
-      if (exceedsCanvasLimit) {
+      if (exceedsCanvasLimit || stream) {
         if (!isFullResolution) {
           const limitMessage = isPhysical
             ? `真实尺寸导出为 ${sizeLabel} 像素，超过浏览器画布上限（300DPI 约 4 页），请降至 150DPI 或减少照片数量`
@@ -3221,6 +3197,8 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
       } catch (error) {
         console.error("导出画布编码失败", error);
         showNotice(getExportFailureMessage("encode", isFullResolution, sizeLabel));
+      } finally {
+        outputCanvas.width = outputCanvas.height = 1;
       }
     } catch (error) {
       if (error.name === "AbortError") {
@@ -3482,6 +3460,7 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
     const edgeMarkSpan = isCroppedHalfFrame ? 2 : 1;
 
     return {
+      renderScale: scale,
       frameW: baseFrameW,
       frameH: slotH,
       baseFrameW,
@@ -3942,6 +3921,30 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
     return getOriginalRowX(rowIndex) + groupOffset;
   }
 
+  // 模糊只作用于背景。按模糊半径限制采样密度，所有瓦片共用同一张底图及坐标系。
+  function getSheetBackdrop(item, layout, options) {
+    if (options.backdrop) return options.backdrop;
+    const { canvasW: w, canvasH: h } = layout;
+    const blur = options.backgroundBlurPx;
+    if (previewBackdrop?.source === item.source && previewBackdrop.w === w &&
+        previewBackdrop.h === h && previewBackdrop.blur === blur) {
+      return previewBackdrop;
+    }
+    const canvas = document.createElement("canvas");
+    const context = canvas.getContext("2d");
+    const nativeBlur = "filter" in context;
+    const scale = Math.min(1, (nativeBlur ? 8 : 4) / blur, (nativeBlur ? 3072 : 1536) / Math.max(w, h));
+    canvas.width = Math.max(1, Math.round(w * scale));
+    canvas.height = Math.max(1, Math.round(h * scale));
+    const sigma = blur * scale;
+    FilmFrame135.drawBlurredPhotoBackground(context, item.source, item.width, item.height,
+      { x: 0, y: 0, w: canvas.width, h: canvas.height }, sigma);
+    if (!nativeBlur) FilmFrameShared.blurSurface(context, sigma);
+    const backdrop = { canvas, source: item.source, w, h, blur };
+    if (activeCanvas === previewCanvas) previewBackdrop = backdrop;
+    return backdrop;
+  }
+
   // 绘制体：假定调用方已设好 ctx 变换。cullRect 为当前坐标空间内的可见区域（用于背景填充与整行剔除）。
   function paintIndex(items, options, layout, { cullRect, buildHitData }) {
     drawSheetBackground(layout.canvasW, layout.canvasH, cullRect, {
@@ -3952,16 +3955,11 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
     if (options.backgroundMode === "blur" && !state.lightTable.active) {
       const backgroundItem = getBackgroundItem(items);
       if (backgroundItem) {
-        FilmFrame135.drawBlurredPhotoBackground(
-          ctx,
-          backgroundItem.source,
-          backgroundItem.width,
-          backgroundItem.height,
-          { x: 0, y: 0, w: layout.canvasW, h: layout.canvasH },
-          options.backgroundBlurPx,
-          { x: cullRect.x, y: cullRect.y, w: cullRect.width, h: cullRect.height },
-        );
+        options.backdrop = getSheetBackdrop(backgroundItem, layout, options);
+        ctx.drawImage(options.backdrop.canvas, 0, 0, layout.canvasW, layout.canvasH);
       }
+    } else if (buildHitData) {
+      previewBackdrop = null;
     }
 
     /* ===== MERGE HOOK: H4 overlay（模块叠加绘制：信息区块 / A4 纸面） ===== */
@@ -3977,7 +3975,7 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
       if (y + layout.stripH + shadowPad < cullRect.y || y - shadowPad > cullRect.y + cullRect.height) return;
       const rowItems = items.slice(rowInfo.start, rowInfo.start + rowInfo.count);
       const x = getRowX(layout, row, options);
-      drawFilmRow(rowItems, rowInfo, x, y, layout, row, options, buildHitData);
+      drawFilmRow(rowItems, rowInfo, x, y, layout, row, options, buildHitData, cullRect);
     });
 
     if (buildHitData && state.dropIndex !== null) {
@@ -4021,18 +4019,13 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
     const isPreview = activeCanvas === previewCanvas;
     const bounds = tile || { x: 0, y: 0, width: layout.canvasW, height: layout.canvasH };
 
-    activeCanvas.width = bounds.width;
-    activeCanvas.height = bounds.height;
+    if (activeCanvas.width !== bounds.width) activeCanvas.width = bounds.width;
+    if (activeCanvas.height !== bounds.height) activeCanvas.height = bounds.height;
     ctx.clearRect(0, 0, bounds.width, bounds.height);
     ctx.save();
     ctx.translate(-bounds.x, -bounds.y);
     paintIndex(items, options, layout, { cullRect: bounds, buildHitData: isPreview });
     ctx.restore();
-  }
-
-  function drawIndex(items, options) {
-    const layout = computeLayout(items.length, options);
-    drawLayout(items, options, layout);
   }
 
   function drawSheetBackground(
@@ -4058,7 +4051,7 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
     }
   }
 
-  function drawFilmRow(items, rowInfo, x, y, layout, rowIndex, options, isPreview) {
+  function drawFilmRow(items, rowInfo, x, y, layout, rowIndex, options, isPreview, bounds) {
     const stripH = layout.stripH;
     const stripX = x - layout.outerMargin;
     // 宽幅每行在最后一帧后结束；其他格式保留原有末行截断规则
@@ -4085,6 +4078,7 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
     items.forEach((item, index) => {
       const frameX = getSlotX(contentStartX, index, options);
       const frameY = y + options.bandH;
+      if (!isPreview && (frameX > bounds.x + bounds.width + 1 || frameX + options.slotW < bounds.x - 1)) return;
       const geometry = drawFrame(item, frameX, frameY, options, isPreview);
       if (isPreview) {
         state.frameRects.push({
@@ -4106,18 +4100,24 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
       }
     }
 
+    const simulated = window.FilmEdges.enabled(options);
+    if (simulated && options.showEdgeText) {
+      window.FilmEdges.draw(ctx, x, y, stripW - layout.outerMargin * 2, stripH, rowInfo, options);
+    }
     if (options.showSprockets) {
-      const topZoneY = y + options.textH - options.textSprocketShift;
-      const bottomZoneY = y + stripH - options.textH - options.sprocketH + options.textSprocketShift;
       // 135 齿孔以 38mm 片距锁定相位：每个标准 36×24mm 帧位固定对应 8 孔。
+      const sprocketPitch = simulated && !options.is120
+        ? (options.edgeMarkW + options.edgeMarkGap) / 8
+        : options.sprocketPitch;
       const sprocketOriginX = options.is120
         ? null
-        : frameStartX - options.edgeMarkGap / 2 + options.sprocketPitch / 2 - options.sprocketHoleW / 2;
+        : frameStartX - options.edgeMarkGap / 2 + sprocketPitch / 2 - options.sprocketHoleW / 2;
       // 透明背景：导出真实镂空，预览以棋盘格示意
       const sprocketHoleMode = options.backgroundMode === "transparent"
         ? (isPreview ? "checker" : "punch")
         : "fill";
-      const sprocketOptions = { ...options, sprocketHoleMode };
+      const sprocketOptions = { ...options, sprocketPitch, sprocketHoleMode };
+      const [topZoneY, bottomZoneY] = FilmFrame135.sprocketZones(y, stripH, sprocketOptions);
       drawSprockets(stripX, bottomZoneY, stripW, sprocketOptions, null, sprocketOriginX);
       if (rowInfo.leader) {
         const geo = leaderGeometry(stripX, y, stripH, options);
@@ -4127,7 +4127,7 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
       }
     }
 
-    if (options.showEdgeText) {
+    if (options.showEdgeText && !simulated) {
       const edgeTextW = stripW - layout.outerMargin * 2;
       if (options.is120) {
         drawEdgeTextTop120(x, y, edgeTextW, rowInfo, options);
@@ -4350,72 +4350,94 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
     photoListPanel.hidden = itemCount === 0;
     photoListCount.textContent = `${itemCount} 张`;
     if (!itemCount) photoListPanel.open = false;
-    photoList.innerHTML = "";
-
-    getSortedItems().forEach((item) => {
-      const li = document.createElement("li");
-      li.className = "photo-item";
-      li.draggable = true;
-      li.dataset.id = String(item.id);
-
-      const thumb = document.createElement("img");
-      thumb.className = "photo-thumb";
-      thumb.src = item.thumbUrl;
-      thumb.alt = "";
-      thumb.draggable = false;
-
-      const name = document.createElement("span");
-      name.className = "photo-name";
-      name.textContent = item.name;
-      name.title = item.name;
-
-      if (item.remote && item.remote.quality !== "full") {
-        const status = document.createElement("span");
-        status.className = `photo-quality photo-quality-${item.remote.quality}`;
-        status.textContent = item.remote.quality === "loading"
-          ? "下载中"
-          : item.remote.quality === "error"
-            ? "原图失败"
-            : "低清";
-        name.appendChild(status);
-      }
-
-      const remove = document.createElement("button");
-      remove.className = "photo-remove";
-      remove.type = "button";
-      remove.setAttribute("aria-label", `移除 ${item.name}`);
-      remove.textContent = "×";
-      remove.addEventListener("click", () => removeItem(item.id));
-
-      li.append(thumb, name, remove);
-      photoList.appendChild(li);
-    });
-
-    attachListDragHandlers();
+    if (!photoListPanel.open) {
+      photoList.replaceChildren();
+      return;
+    }
+    syncPhotoRows();
   }
 
-  function attachListDragHandlers() {
-    photoList.querySelectorAll(".photo-item").forEach((li) => {
-      li.addEventListener("dragstart", (event) => {
-        state.dragId = Number(li.dataset.id);
-        li.classList.add("is-dragged");
-        event.dataTransfer.effectAllowed = "move";
-      });
-      li.addEventListener("dragend", () => {
-        state.dragId = null;
-        li.classList.remove("is-dragged");
-      });
-      li.addEventListener("dragover", (event) => {
-        event.preventDefault();
-        event.dataTransfer.dropEffect = "move";
-      });
-      li.addEventListener("drop", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        const targetId = Number(li.dataset.id);
-        if (state.dragId === null || state.dragId === targetId) return;
-        reorderItems(state.dragId, targetId);
-      });
+  // GSAP 在 summary 点击时同步测量展开高度，原生键盘和脚本展开由 toggle 兜底。
+  function preparePhotoRows() {
+    if (state.items.length && !photoList.childElementCount) syncPhotoRows();
+  }
+  photoListPanel.querySelector("summary").addEventListener("click", preparePhotoRows);
+  photoListPanel.addEventListener("toggle", () => {
+    if (photoListPanel.open) preparePhotoRows();
+  });
+
+  function createPhotoRow(item) {
+    const li = document.createElement("li");
+    li.className = "photo-item";
+    li.draggable = true;
+    li.dataset.id = String(item.id);
+
+    const thumb = document.createElement("img");
+    thumb.className = "photo-thumb";
+    thumb.loading = "lazy";
+    thumb.decoding = "async";
+    thumb.src = item.thumbUrl;
+    thumb.alt = "";
+    thumb.draggable = false;
+
+    const name = document.createElement("span");
+    name.className = "photo-name";
+    name.textContent = item.name;
+    name.title = item.name;
+
+    const remove = document.createElement("button");
+    remove.className = "photo-remove";
+    remove.type = "button";
+    remove.setAttribute("aria-label", `移除 ${item.name}`);
+    remove.textContent = "×";
+    remove.addEventListener("click", () => removeItem(item.id));
+    li.append(thumb, name, remove);
+    li.addEventListener("dragstart", (event) => {
+      state.dragId = item.id;
+      li.classList.add("is-dragged");
+      event.dataTransfer.effectAllowed = "move";
+    });
+    li.addEventListener("dragend", () => {
+      state.dragId = null;
+      li.classList.remove("is-dragged");
+    });
+    li.addEventListener("dragover", (event) => {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+    });
+    li.addEventListener("drop", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (state.dragId === null || state.dragId === item.id) return;
+      reorderItems(state.dragId, item.id);
+    });
+    return li;
+  }
+
+  function syncPhotoRows() {
+    const items = getSortedItems();
+    const ids = new Set(items.map((item) => item.id));
+    const rows = new Map();
+    for (const row of Array.from(photoList.children)) {
+      const id = Number(row.dataset.id);
+      if (ids.has(id)) rows.set(id, row);
+      else row.remove();
+    }
+    items.forEach((item, index) => {
+      const row = rows.get(item.id) || createPhotoRow(item);
+      const quality = item.remote?.quality;
+      if (quality && row.dataset.quality !== quality) {
+        row.dataset.quality = quality;
+        row.querySelector(".photo-quality")?.remove();
+        if (quality !== "full") {
+          const status = document.createElement("span");
+          status.className = `photo-quality photo-quality-${quality}`;
+          status.textContent = quality === "loading" ? "下载中" : quality === "error" ? "原图失败" : "低清";
+          row.querySelector(".photo-name").appendChild(status);
+        }
+      }
+      const current = photoList.children[index];
+      if (row !== current) photoList.insertBefore(row, current || null);
     });
   }
 
@@ -4473,6 +4495,7 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
   }
 
   function drawEmptyCanvas() {
+    previewBackdrop = null;
     activeCanvas = previewCanvas;
     ctx = previewCanvas.getContext("2d");
     previewCanvas.width = 1200;
@@ -4492,7 +4515,7 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
     applyPreviewZoom();
   }
 
-  function setPreviewZoom(value, minimum = 0.25, syncControl = true) {
+  function setPreviewZoom(value, minimum = 0.01, syncControl = true) {
     state.previewZoom = clamp(value, minimum, 2);
     if (syncControl) zoomRange.value = Math.round(state.previewZoom * 100);
     applyPreviewZoom();
@@ -4504,9 +4527,11 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
   }
 
   function fitPreviewToViewport() {
-    if (!previewCanvas.width || !previewWrap.clientWidth) return;
-    const available = Math.max(240, previewWrap.clientWidth - 56);
-    setPreviewZoom(clamp(available / previewCanvas.width, 0.25, 2));
+    if (!previewCanvas.width || !previewWrap.clientWidth || state.lightTable.active) return;
+    const styles = getComputedStyle(previewWrap);
+    const available = previewWrap.clientWidth - parseFloat(styles.paddingLeft) - parseFloat(styles.paddingRight);
+    state.fitPreview = true;
+    setPreviewZoom(Math.floor(available) / previewCanvas.width);
   }
 
   function roundedRect(context, x, y, width, height, radius) {
@@ -4621,6 +4646,12 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
   function exceedsCanvasLimits(width, height) {
     return !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0 ||
       width > MAX_CANVAS_SIDE || height > MAX_CANVAS_SIDE || width * height > MAX_CANVAS_AREA;
+  }
+
+  function shouldStreamPng(layout) {
+    if (exceedsCanvasLimits(layout.canvasW, layout.canvasH)) return true;
+    const budget = window.matchMedia("(pointer: coarse)").matches ? 16 : 64;
+    return typeof CompressionStream === "function" && layout.canvasW * layout.canvasH > budget * 1024 * 1024;
   }
 
   function renderFrameExportCanvas(snapshot, scale, mimeType, targetCanvas = null) {
@@ -5141,22 +5172,11 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
       }
     }
     if (event.key !== "Tab") return;
-    if (!exportModal.hidden) {
-      const focusable = Array.from(exportModal.querySelectorAll("button:not([disabled]), select:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex='-1'])"));
-      if (!focusable.length) return;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-      return;
-    }
-    if (frameExportModal.hidden) return;
-    const focusable = Array.from(frameExportModal.querySelectorAll("button:not([disabled]), select:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex='-1'])"));
+    const dialogs = document.querySelectorAll('[role="dialog"]:not([hidden])');
+    const dialog = dialogs[dialogs.length - 1];
+    if (!dialog) return;
+    const focusable = Array.from(dialog.querySelectorAll("button:not([disabled]), a[href], select:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex='-1'])"))
+      .filter((node) => node.getClientRects().length);
     if (!focusable.length) return;
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
@@ -5174,8 +5194,18 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
     if (state.lightTable.active && state.lightTable.pointer) scheduleLoupeFrame();
   }, { passive: true });
   window.addEventListener("scroll", hideFrameMenu, { passive: true });
+  // 横竖屏切换时，分栏与滚动条可能在 resize 事件之后才完成布局。
+  function refitPreview() {
+    if (state.fitPreview && state.items.length) fitPreviewToViewport();
+  }
+  if ("ResizeObserver" in window) {
+    new ResizeObserver(refitPreview).observe(previewWrap);
+  } else {
+    window.addEventListener("resize", refitPreview);
+  }
   window.addEventListener("resize", () => {
     hideFrameMenu();
+    if (state.cropState) updateCropOverlay();
     if (!state.lightTable.active || state.lightTable.resizeRafId) return;
     const anchor = currentLightTableAnchor();
     state.lightTable.resizeRafId = requestAnimationFrame(() => {
@@ -5226,6 +5256,7 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
 
     cropModal.hidden = false;
     document.body.style.overflow = "hidden";
+    document.getElementById("cropClose").focus();
 
     const cropSource = item.source;
     const sourceW = cropSource.width;
@@ -5303,21 +5334,21 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
 
   function closeCropModal(cropState = null) {
     if (cropState && state.cropState !== cropState) return;
+    const wasOpen = !cropModal.hidden;
     state.cropRequestGeneration += 1;
     cropModal.hidden = true;
     document.body.style.overflow = "";
     state.cropState = null;
+    if (wasOpen) previewCanvas.focus({ preventScroll: true });
   }
 
   function updateCropOverlay() {
     if (!state.cropState) return;
     const { cropX, cropY, cropW, cropH, displayW, displayH } = state.cropState;
-    const canvasRect = cropCanvas.getBoundingClientRect();
-    const wrapRect = cropCanvas.parentElement.getBoundingClientRect();
-    const scaleX = canvasRect.width / displayW;
-    const scaleY = canvasRect.height / displayH;
-    const originX = canvasRect.left - wrapRect.left;
-    const originY = canvasRect.top - wrapRect.top;
+    const scaleX = cropCanvas.clientWidth / displayW;
+    const scaleY = cropCanvas.clientHeight / displayH;
+    const originX = cropCanvas.offsetLeft;
+    const originY = cropCanvas.offsetTop;
 
     cropOverlay.style.left = `${originX + cropX * scaleX}px`;
     cropOverlay.style.top = `${originY + cropY * scaleY}px`;
@@ -5611,7 +5642,62 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
     fileInput.click();
   }
 
-  async function loadFiles(files, insertBeforeId = null) {
+  // 多次连续拖入也按批次排队，限制同时解码的原图和旋转画布数量。
+  let importQueue = Promise.resolve();
+  function loadFiles(files, insertBeforeId = null) {
+    const run = () => importLocalBatch(files, insertBeforeId);
+    importQueue = importQueue.then(run, run);
+    return importQueue;
+  }
+
+  async function readImageBatch(files) {
+    const results = new Array(files.length);
+    let next = 0;
+    let completed = 0;
+    const worker = async () => {
+      while (next < files.length) {
+        const index = next++;
+        try {
+          results[index] = await readImageFile(files[index]);
+        } catch {
+          results[index] = null;
+        }
+        completed += 1;
+        const progress = `${completed}/${files.length}`;
+        statusTitle.textContent = `正在读取 ${progress}`;
+        photoListCount.textContent = `读取中 ${progress}`;
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(3, files.length) }, worker));
+    return results.filter(Boolean);
+  }
+
+  async function commitImportedItems(items, insertBeforeId = null) {
+    const firstImport = !state.items.length && items.length > 0;
+    if (items.length) {
+      /* ===== MERGE HOOK: H8 items changed（import） ===== */
+      window.FilmModules?.history?.record?.("导入照片");
+      const index = state.items.findIndex((item) => item.id === insertBeforeId);
+      if (index >= 0) state.items.splice(index, 0, ...items);
+      else state.items.push(...items);
+      normalizeBackgroundSelection();
+      updateBackgroundControls();
+    }
+
+    // 导入期间若切换了横竖画幅，已完成的照片可能仍按之前的方向处理。
+    if (items.some((item) => item.autoTurns !== getAutoTurnsForSource(item.originalSource))) {
+      await rebuildAllItemSources(true);
+      return;
+    }
+    render();
+    renderPhotoList();
+    if (items.length && !state.fitPreview) fitPreviewToViewport();
+    if (firstImport && window.matchMedia("(max-width: 860px)").matches && !hasOpenModal()) {
+      previewWrap.closest(".workspace").scrollIntoView({ block: "start" });
+    }
+  }
+
+  async function importLocalBatch(files, insertBeforeId) {
     if (state.isExporting) {
       showNotice("请先取消当前导出，再导入照片");
       return;
@@ -5630,44 +5716,25 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
       return;
     }
 
-    statusTitle.textContent = "正在读取扫描件...";
+    statusTitle.textContent = `正在读取 0/${imageFiles.length}`;
+    state.isImporting = true;
+    dropZone.setAttribute("aria-busy", "true");
     previewWrap.classList.add("is-loading");
-    // 批量导入时先展示骨架行，避免列表区域空白等待
-    if (imageFiles.length >= 4) showListSkeleton(imageFiles.length);
+    if (imageFiles.length >= 4 && !state.items.length) showListSkeleton(imageFiles.length);
     if (!state.items.length) setFilmStageState("reading");
     exportButton.disabled = true;
 
-    const loaded = await Promise.allSettled(imageFiles.map(readImageFile));
-    const succeeded = loaded
-      .filter((result) => result.status === "fulfilled")
-      .map((result) => result.value);
-    const failed = loaded.length - succeeded.length;
-
-    // 插入模式：在指定帧前插入
-    if (insertBeforeId !== null) {
-      const index = state.items.findIndex((item) => item.id === insertBeforeId);
-      if (index >= 0) {
-        state.items.splice(index, 0, ...succeeded);
-      } else {
-        state.items.push(...succeeded);
-      }
-    } else {
-      // 追加而非覆盖，支持分批导入
-      state.items.push(...succeeded);
-    }
-    /* ===== MERGE HOOK: H8 items changed（import） ===== */
-    if (succeeded.length) window.FilmModules?.history?.record?.("导入照片");
-    normalizeBackgroundSelection();
-    updateBackgroundControls();
+    const succeeded = await readImageBatch(imageFiles);
+    state.isImporting = false;
+    dropZone.removeAttribute("aria-busy");
+    const failed = imageFiles.length - succeeded.length;
 
     const messages = [];
     if (skipped) messages.push(`跳过了 ${skipped} 个不支持的文件（仅支持 JPG / PNG / WebP）`);
     if (failed) messages.push(`${failed} 个文件读取失败`);
     if (messages.length) showNotice(messages.join("；"));
 
-    render();
-    renderPhotoList();
-    await rebuildAllItemSources(true);
+    await commitImportedItems(succeeded, insertBeforeId);
   }
 
   // ---- 胶卷型号：数据层 + 自定义型号面板 ----
@@ -5686,6 +5753,7 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
 
   // 渲染层只消费合并结果：省略的外观字段落回工艺默认；edgeText 为空表示无边字
   function resolveStock(stock) {
+    stock = window.FilmEdges.resolve(stock);
     const defaults = PROCESS_DEFAULTS[stock.process] || PROCESS_DEFAULTS["C-41"];
     return {
       ...stock,
@@ -5808,13 +5876,14 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
   }
 
   function normalizeStockSearch(value) {
-    return String(value || "").trim().toLocaleLowerCase("zh-CN").replace(/\s+/g, " ");
+    return String(value || "").normalize("NFKC").trim().toLocaleLowerCase("zh-CN").replace(/\s+/g, " ");
   }
 
   function stockMatchesSearch(stock, query) {
     if (!query) return true;
     const searchable = normalizeStockSearch(
-      [stock.name, stock.edgeText, stock.process, PROCESS_SEARCH_TERMS[stock.process]].join(" "),
+      [stock.name, stock.aliases, stock.edgeText, stock.process, PROCESS_SEARCH_TERMS[stock.process],
+        stock.simulation ? "仿真边字" : "", stock.name.replace(/[\s-]/g, "")].join(" "),
     );
     return query.split(" ").every((term) => searchable.includes(term));
   }
@@ -5837,7 +5906,8 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
 
     stockSelect.innerHTML = "";
     if (query && !activeMatches) appendStockGroup("当前选择", [activeStock]);
-    appendStockGroup("内置型号", builtinMatches);
+    appendStockGroup("仿真边字", builtinMatches.filter(stock => stock.simulation));
+    appendStockGroup("内置型号", builtinMatches.filter(stock => !stock.simulation));
     appendStockGroup("自定义型号", customMatches);
 
     stockSelect.value = activeStock.id;
@@ -5860,7 +5930,7 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
   function stockOption(stock) {
     const option = document.createElement("option");
     option.value = stock.id;
-    option.textContent = stock.name;
+    option.textContent = stock.simulation ? `${stock.name} · 仿真` : stock.name;
     return option;
   }
 
@@ -5978,17 +6048,97 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
     showNotice(messages.length ? messages.join("；") : "文件中没有可导入的型号");
   }
 
+  function setupSimulationTuning() {
+    const panel = document.getElementById("simulationTuning");
+    const fields = document.getElementById("simulationTuningFields");
+    const status = document.getElementById("simulationTuningStatus");
+    const reset = document.getElementById("simulationTuningReset");
+    const fallback = document.getElementById("simulationFallback");
+    const edges = window.FilmEdges;
+
+    function render() {
+      const stock = getActiveStock();
+      const schema = edges.customFields(stock, is120Format());
+      panel.hidden = !schema.length;
+      fallback.hidden = !stock.simulation || schema.length > 0;
+      fields.replaceChildren();
+      status.textContent = "";
+      if (!schema.length) return;
+      const values = edges.getTuning(stock);
+      for (const field of schema) {
+        const row = document.createElement("label");
+        const check = field.type === "checkbox";
+        row.className = check ? "checkbox-row simulation-tuning-check" : "field";
+        const control = document.createElement("input");
+        control.name = `simulation-${field.key}`;
+        control.type = field.type;
+        if (field.type === "number") {
+          control.min = field.min;
+          control.max = field.max;
+          control.inputMode = "numeric";
+        }
+        if (field.maxLength) control.maxLength = field.maxLength;
+        if (check) control.checked = values[field.key];
+        else control.value = values[field.key];
+        if (field.key === "batchFrame") control.disabled = !values.batchMark;
+        control.addEventListener("input", () => {
+          const value = check ? control.checked : field.type === "number" ? control.valueAsNumber : control.value;
+          if (field.type === "number" && (!control.validity.valid || !Number.isFinite(value))) {
+            control.setAttribute("aria-invalid", "true");
+            status.textContent = `请输入 ${field.min} 到 ${field.max} 之间的整数`;
+            return;
+          }
+          if (field.type === "text" && !edges.validLabel(value)) {
+            control.setAttribute("aria-invalid", "true");
+            status.textContent = `可用字形为 ${edges.labelLetters}、数字、空格和连字符`;
+            return;
+          }
+          control.removeAttribute("aria-invalid");
+          if (field.key === "batchMark") fields.querySelector('[name="simulation-batchFrame"]').disabled = !value;
+          status.textContent = edges.saveTuning(stock, { [field.key]: value }) ? "" : "设置仅在本次使用中生效";
+          scheduleRender();
+        });
+        if (field.type === "number" || field.type === "text") {
+          control.addEventListener("blur", () => {
+            control.value = edges.getTuning(stock)[field.key];
+            if (control.hasAttribute("aria-invalid")) status.textContent = "";
+            control.removeAttribute("aria-invalid");
+          });
+        }
+        const caption = document.createElement("span");
+        caption.textContent = field.label;
+        if (check) row.append(control, caption);
+        else row.append(caption, control);
+        fields.appendChild(row);
+      }
+    }
+
+    frameAspect.addEventListener("change", render);
+    reset.addEventListener("click", () => {
+      const stock = getActiveStock();
+      const saved = window.FilmEdges.resetTuning(stock);
+      render();
+      status.textContent = saved ? "" : "浏览器未能保存此设置。";
+      scheduleRender();
+    });
+    return render;
+  }
+
   function setupStockPanel() {
+    const renderSimulationTuning = setupSimulationTuning();
     loadStoredStocks();
     renderStockSelect();
     fillStockForm(getActiveStock());
+    renderSimulationTuning();
 
     stockSearch.addEventListener("input", renderStockSelect);
 
     stockSelect.addEventListener("change", () => {
       state.stockId = stockSelect.value;
+      updateStepChips();
       persistStocks();
       fillStockForm(getActiveStock());
+      renderSimulationTuning();
       updateFrameModeControls();
       scheduleRender();
     });
@@ -6011,6 +6161,8 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
       persistStocks();
       renderStockSelect();
       fillStockForm(stock);
+      renderSimulationTuning();
+      updateFrameModeControls();
       showNotice(existingId ? `已更新型号「${stock.name}」` : `已新增型号「${stock.name}」`);
       scheduleRender();
     });
@@ -6023,6 +6175,8 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
       persistStocks();
       renderStockSelect();
       fillStockForm(getActiveStock());
+      renderSimulationTuning();
+      updateFrameModeControls();
       showNotice(`已删除型号「${active.name}」`);
       scheduleRender();
     });
@@ -6617,12 +6771,7 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
           succeeded.forEach(releaseItem);
           return;
         }
-        if (succeeded.length) {
-          state.items.push(...succeeded);
-          render();
-          renderPhotoList();
-          await rebuildAllItemSources(true);
-        }
+        if (succeeded.length) await commitImportedItems(succeeded);
         this.previewAbortController = null;
         this.closeBrowser();
         if (failures.length) {
@@ -6692,6 +6841,7 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
     getExportRenderLayout,
     releaseItem,
     loadFiles,
+    restorePhotoOrder,
     setSortMode,
     getActiveStock,
     getFormat,

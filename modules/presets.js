@@ -2,7 +2,7 @@
  * modules/presets.js — 排版预设（保存 / 应用 / 删除 / 导入导出）
  *
  * 依赖：无（只读写侧栏控件与 localStorage）
- * 衔接：自注入 UI 到 01 步骤；collect() 扫描 .step-body 内的 select/input（排除 search/file 与本模块自身）
+ * 衔接：侧栏独立折叠区，collect() 排除搜索、照片与每卷填写的文字。
  *
  * 数据：localStorage["haidai-presets"] = [{ name, data, createdAt?, updatedAt? }]
  * 约束：不触碰照片与渲染状态——应用后由各控件自身的 change 监听驱动重绘（与手动操作等价）
@@ -33,7 +33,7 @@
   function collect() {
     var data = {};
     document.querySelectorAll(".step-body select, .step-body input").forEach(function (el) {
-      if (el.closest(".ext-module")) return;
+      if (el.closest(".ext-module, .info-block-values")) return;
       if (el.type === "search" || el.type === "file" || el.type === "password") return;
       if (el.type === "radio") {
         if (el.checked) data["radio:" + el.name] = el.value;
@@ -79,6 +79,7 @@
   function refreshSelect() {
     if (!ui) return;
     var list = load();
+    ui.count.textContent = list.length + " 个预设";
     var current = ui.select.value;
     ui.select.innerHTML = "";
     var empty = document.createElement("option");
@@ -101,31 +102,35 @@
     list: load,
 
     init: function () {
-      var host = document.querySelector("#stepSource .step-body");
+      var host = document.querySelector(".controls .steps");
       if (!host || document.getElementById("ext-preset-row")) return;
-      var wrap = document.createElement("div");
-      wrap.className = "field ext-module";
+      var wrap = document.createElement("details");
+      wrap.className = "step is-sub workflow-panel";
       wrap.id = "ext-preset-row";
       wrap.innerHTML = ''
-        + '<span class="field-label"><span>排版预设</span></span>'
+        + '<summary><span class="step-title">排版预设</span><span class="chip"></span></summary>'
+        + '<div class="step-body ext-module">'
+        + '<div class="field">'
         + '<div class="ext-row">'
         + '  <select id="ext-preset-select" aria-label="选择预设"><option value="">— 暂无预设 —</option></select>'
         + '  <button type="button" class="text-button" id="ext-preset-apply">应用</button>'
         + '  <button type="button" class="text-button" id="ext-preset-delete">删除</button>'
         + '</div>'
         + '<div class="ext-row">'
-        + '  <input id="ext-preset-name" type="text" placeholder="预设名称，如 135 五列纸底" />'
+        + '  <input id="ext-preset-name" type="text" aria-label="预设名称" placeholder="预设名称" />'
         + '  <button type="button" class="text-button" id="ext-preset-save">保存当前</button>'
+        + '</div>'
         + '</div>'
         + '<div class="ext-row">'
         + '  <button type="button" class="text-button" id="ext-preset-export">导出 JSON</button>'
         + '  <button type="button" class="text-button" id="ext-preset-import">导入 JSON</button>'
         + '  <input id="ext-preset-file" type="file" accept="application/json,.json" hidden />'
         + '</div>'
-        + '<small class="field-hint">预设保存侧栏的排版与外观设置，不含照片。</small>';
-      host.appendChild(wrap);
+        + '</div>';
+      host.after(wrap);
 
       ui = {
+        count: wrap.querySelector(".chip"),
         select: wrap.querySelector("#ext-preset-select"),
         name: wrap.querySelector("#ext-preset-name"),
         file: wrap.querySelector("#ext-preset-file")

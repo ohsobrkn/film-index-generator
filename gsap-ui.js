@@ -6,7 +6,7 @@
  *
  * 功能模块：
  *  1. 启动序列     — 安全灯点亮品牌区 → 面板 stagger → 工作区灯箱浮现
- *  2. 面板高度动画 — details 展开/收起平滑过渡 + 子项 stagger
+ *  2. 面板高度动画 — details 展开/收起平滑过渡
  *  3. 按钮物理     — 点按压缩 + elastic 弹回
  *  4. 照片列表     — 新增项 slide-in
  *  5. Toast 通知   — spring 弹出 / 收回
@@ -80,75 +80,39 @@
   }
 
   /* ───────────────────────────────────────────────────────────────────────
-   * 2. details 面板高度动画 + 子项 stagger
-   *
-   * <details> 原生不支持过渡；这里拦截 summary 点击，
-   * 用"临时翻转 open 测量收起高度"的方式做精确的高度补间。
+   * 2. 展开时只改变容器高度，子控件从第一帧起保持可见。
    * ─────────────────────────────────────────────────────────────────────*/
-  function measureCollapsedHeight(panel) {
-    var wasOpen = panel.open;
-    panel.open = false;
-    var h = panel.offsetHeight;
-    panel.open = wasOpen;
-    return h;
-  }
-
   function initPanelMotion() {
     document
       .querySelectorAll('details.advanced-panel, details.photo-list-section, details.stock-advanced, details.step')
       .forEach(function (panel) {
-        var summary = panel.querySelector('summary');
-        if (!summary) return;
+        var summary = panel.querySelector(':scope > summary');
+        if (!summary || !panel.animate) return;
+        var motion = null;
+        var opening;
 
         summary.addEventListener('click', function (e) {
+          if (e.defaultPrevented || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
           e.preventDefault();
-          gsap.killTweensOf(panel);
-
-          if (panel.open) {
-            // 收起：当前高度 → 折叠高度
-            var collapsed = measureCollapsedHeight(panel);
-            panel.style.overflow = 'hidden';
-            gsap.to(panel, {
-              height: collapsed,
-              duration: 0.32,
-              ease: 'power2.inOut',
-              onComplete: function () {
-                panel.open = false;
-                panel.style.height = '';
-                panel.style.overflow = '';
-              },
-            });
-          } else {
-            // 展开：折叠高度 → 自然高度，随后子项 stagger 滑入
-            var collapsedH = panel.offsetHeight;
-            panel.open = true;
-            panel.style.overflow = 'hidden';
-            var expandedH = panel.scrollHeight;
-            gsap.fromTo(
-              panel,
-              { height: collapsedH },
-              {
-                height: expandedH,
-                duration: 0.38,
-                ease: 'power3.out',
-                onComplete: function () {
-                  panel.style.height = '';
-                  panel.style.overflow = '';
-                  var items = panel.querySelectorAll('.panel-section, .step-body > *, .drop-zone, .field, .hint');
-                  if (items.length) {
-                    gsap.from(items, {
-                      y: 10,
-                      opacity: 0,
-                      duration: 0.3,
-                      stagger: 0.045,
-                      ease: 'power2.out',
-                      clearProps: 'all',
-                    });
-                  }
-                },
-              }
-            );
-          }
+          var from = panel.getBoundingClientRect().height;
+          opening = motion ? !opening : !panel.open;
+          if (motion) motion.cancel();
+          // 同一帧内测量目标高度并锁定起点。收起结束前保留原生内容。
+          panel.open = opening;
+          var to = panel.getBoundingClientRect().height;
+          panel.open = true;
+          panel.style.overflow = 'clip';
+          motion = panel.animate(
+            [{ height: from + 'px' }, { height: to + 'px' }],
+            { duration: opening ? 220 : 170, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'both' }
+          );
+          motion.onfinish = function (event) {
+            if (event.target !== motion) return;
+            if (!opening) panel.open = false;
+            motion.cancel();
+            motion = null;
+            panel.style.overflow = '';
+          };
         });
       });
   }

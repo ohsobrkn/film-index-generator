@@ -143,7 +143,8 @@
     const placement = getCoverPlacement(item.width, item.height, central);
     if (!placement) return geometry;
     const { drawX, drawY, drawW, drawH } = placement;
-    const radius = Math.max(2, Math.round(central.w * 0.008));
+    const simulated = window.FilmEdges?.enabled(options);
+    const radius = simulated ? options.baseFrameW * 26 / 3600 : Math.max(2, Math.round(central.w * 0.008));
 
     ctx.save();
     addExposurePath(ctx, geometry, radius);
@@ -155,7 +156,7 @@
     ctx.globalAlpha = 1;
     ctx.restore();
 
-    if (!geometry.continuous) {
+    if (!geometry.continuous && !simulated) {
       roundedRect(ctx, central.x + 0.5, central.y + 0.5, central.w - 1, central.h - 1, radius);
       ctx.strokeStyle = "rgba(255, 214, 150, 0.1)";
       ctx.lineWidth = 1;
@@ -172,12 +173,22 @@
     ctx.fillStyle = "rgb(0, 0, 0)";
     geometry.regions.forEach((region) => ctx.fillRect(region.x, region.y, region.w, region.h));
     ctx.restore();
-    if (!geometry.continuous) {
+    if (!geometry.continuous && !window.FilmEdges?.enabled(options)) {
       ctx.strokeStyle = "rgba(255, 248, 230, 0.03)";
       ctx.lineWidth = 1;
       ctx.strokeRect(x + 0.5, y + 0.5, options.slotW - 1, options.slotH - 1);
     }
     return geometry;
+  }
+
+  function sprocketZones(y, stripH, options) {
+    if (!options.is120 && window.FilmEdges?.enabled(options)) {
+      // The reference perforations start 2.03 mm from either film edge.
+      const unit = options.sprocketPitch / 475;
+      return [y + 203 * unit, y + stripH - 482 * unit];
+    }
+    const inset = options.textH - options.textSprocketShift;
+    return [y + inset, y + stripH - inset - options.sprocketH];
   }
 
   function drawSprockets(
@@ -192,15 +203,19 @@
   ) {
     const tune = getTune(options);
     const pitch = options.sprocketPitch;
-    const holeW = options.sprocketHoleW;
-    const holeH = Math.round(options.sprocketH * tune.holeH);
-    const holeY = zoneY + Math.round((options.sprocketH - holeH) / 2);
-    const holeR = Math.max(2, Math.round(holeW * 0.28));
+    const simulated = !options.is120 && window.FilmEdges?.enabled(options);
+    const movie = simulated && options.stock.simulation.family === "movie";
+    const unit = pitch / 475;
+    const holeW = simulated ? (movie ? 186 : 200) * unit : options.sprocketHoleW;
+    const holeH = simulated ? 279 * unit : Math.round(options.sprocketH * tune.holeH);
+    const holeY = simulated ? zoneY : zoneY + Math.round((options.sprocketH - holeH) / 2);
+    const holeR = simulated ? 48 * unit : Math.max(2, Math.round(holeW * 0.28));
     const margin = Math.round(options.frameW * 0.04);
     const availableW = stripW - margin * 2;
     const continuousHoleCount = Math.max(0, Math.floor((availableW - holeW) / pitch) + 1);
     const centeredHoleCount = Math.max(1, Math.round(stripW / pitch));
     const anchored = Number.isFinite(alignmentOriginX);
+    if (anchored && simulated) alignmentOriginX += (options.sprocketHoleW - holeW) / 2;
     const firstAnchoredIndex = anchored ? Math.ceil((x - alignmentOriginX) / pitch) : 0;
     const startX = anchored
       ? alignmentOriginX + firstAnchoredIndex * pitch
@@ -216,7 +231,16 @@
     for (let index = 0; index < holeCount; index += 1) {
       const hx = startX + index * pitch;
       if (leaderFootX !== null && hx + holeW * 1.75 < leaderFootX) continue;
-      roundedRect(ctx, hx, holeY, holeW, holeH, holeR);
+      if (movie) {
+        ctx.beginPath();
+        ctx.moveTo(hx, holeY + 35 * unit);
+        ctx.bezierCurveTo(hx + 52 * unit, holeY - 12 * unit, hx + 134 * unit, holeY - 12 * unit, hx + holeW, holeY + 35 * unit);
+        ctx.lineTo(hx + holeW, holeY + 244 * unit);
+        ctx.bezierCurveTo(hx + 134 * unit, holeY + 291 * unit, hx + 52 * unit, holeY + 291 * unit, hx, holeY + 244 * unit);
+        ctx.closePath();
+      } else {
+        roundedRect(ctx, hx, holeY, holeW, holeH, holeR);
+      }
       // 透明背景导出时齿孔为真实镂空；预览以棋盘格示意；其余背景保持纸色填充
       const holeMode = options.sprocketHoleMode || "fill";
       if (holeMode === "punch") {
@@ -232,6 +256,11 @@
         ctx.clip();
         fillCheckerboard(ctx, hx, holeY, holeW, holeH);
         ctx.restore();
+        continue;
+      }
+      if (simulated) {
+        ctx.fillStyle = "#fff";
+        ctx.fill();
         continue;
       }
       ctx.fillStyle = "#f4eddf";
@@ -407,13 +436,16 @@
 
     beginStripSurface(ctx, x, y, options.stripW, options.stripH, options, buildPath);
     const geometry = drawFrame(ctx, item, frameX, frameY, options);
+    const simulated = window.FilmEdges?.enabled(options);
+    if (simulated && options.showEdgeText) {
+      window.FilmEdges.draw(ctx, x, y, options.stripW, options.stripH, rowInfo, options);
+    }
     if (options.showSprockets) {
-      const topZoneY = y + options.textH - options.textSprocketShift;
-      const bottomZoneY = y + options.stripH - options.textH - options.sprocketH + options.textSprocketShift;
+      const [topZoneY, bottomZoneY] = sprocketZones(y, options.stripH, options);
       drawSprockets(ctx, x, topZoneY, options.stripW, options, null, "center");
       drawSprockets(ctx, x, bottomZoneY, options.stripW, options, null, "center");
     }
-    if (options.showEdgeText) {
+    if (options.showEdgeText && !simulated) {
       drawEdgeTextTop(ctx, x, y, options.stripW, rowInfo, 0, options);
       drawEdgeTextBottom(ctx, x, y + options.stripH - options.textH, options.stripW, rowInfo, options);
     }
@@ -434,6 +466,7 @@
     addExposurePath,
     drawFrame,
     drawBlankFrame,
+    sprocketZones,
     drawSprockets,
     drawEdgeTextTop,
     drawEdgeTextBottom,

@@ -1,14 +1,52 @@
 # 海带索引图 FILM
 
-一个纯前端胶片索引图（contact sheet）生成器。把扫描后的单张底片图片整理为 135、半格、120 中画幅的索引图。图片只在浏览器本地处理，不上传服务器。
+把一卷扫描件整理成一张可放大检视、打印和分享的胶片索引图（contact sheet）。支持 **135、半格、XPan 和 120 中画幅**，提供 **25 款可调仿真边字**。本地照片在浏览器中处理，无需上传。
 
-> 本项目基于 [Judian99/film-index-generator](https://github.com/Judian99/film-index-generator) 二次开发。
-> v1.3.1 以原作者 **1.3.0** 为底座，用独立模块（`modules/`）叠加：顶部索引信息区块（含暗盒图片库联动）、
-> 主题三态（跟随系统 / 浅色 / 暗色）、撤销重做、排版预设、观片台缩放联动鼠标灵敏度、A4 页边距锁定等能力。
+[在线制作索引图](https://ohsobrkn.github.io/film-index-generator/) · [暗盒图片库](https://ohsobrkn.github.io/canister-library/) · [下载 ZIP](https://github.com/ohsobrkn/film-index-generator/archive/refs/heads/main.zip)
 
-<p align="center">
-  <img src="docs/images/00-home.png" alt="海带索引图界面总览" width="800">
-</p>
+![海带索引图的 5207 仿真参数与整卷预览](docs/images/vision3-5207-editor.jpg)
+
+## 一卷 5207
+
+这卷 **Kodak VISION3 250D / 5207** 共 36 张。按扫描清单选取主文件，在「导入与排序」中选择「名称」并勾选「倒序」，从 `000009990036.jpg` 排到 `000009990001.jpg`。每行 6 张，关闭片头片尾，背景选高斯模糊，信息栏选「胶片档案」。其中日期为扫描日期。
+
+[![5207 的 36 张倒序索引图，点击查看大图](docs/images/vision3-5207-roll.jpg)](docs/images/vision3-5207-roll.jpg)
+
+## 仿真边字
+
+在「胶卷型号」中搜索 `仿真`，选择带「仿真」标记的型号。下方的「仿真边字参数」会随型号和画幅切换。调整后可直接看预览，整卷和单帧导出沿用相同参数。各型号在当前浏览器内独立保存，点击「恢复该型号默认值」可单独重置。
+
+| 系列 | 可调整的边字细节 |
+| --- | --- |
+| Kodak VISION3 5203 / 5207 / 5219 | 起始节位、六位卷号、起始英尺数、片边年份。卷号和英尺数同步写入边字与条码 |
+| HARMAN PHOENIX II 200 | 上下轨墨色、首帧、DX 主副码、实扫批次码 `4187-11` 的开关与所在帧 |
+| Kodak 彩负与 Ektachrome | 型号字样、第 3 帧的 KODAK FILM 标记。带 DX 的型号可改主副码 |
+| Fujichrome Velvia / Provia | 135 半格箭头和 A 号，120 乳剂号 |
+| Fujicolor / Superia | 红绿识别带、DX 主副码。Fujicolor 100 和 Premium 400 还可切换上轨光学码 |
+| Fujifilm 200 / 400 | 感光度标记与 DX 主副码 |
+| 乐凯 C200 / C400 | 厂标、C200 图标或 400T 字样 |
+
+以下对照图均使用上面这卷 **5207** 的照片。切换边框只改变片边、齿孔和标记，保留照片原有色彩。点击图片可放大查看细节。
+
+### VISION3、蓝凤凰二代与乐凯
+
+[![5207、5203、5219、HARMAN PHOENIX II 200、乐凯 C200 与 C400 的边字对比](docs/images/edge-cinema.jpg)](docs/images/edge-cinema.jpg)
+
+<details>
+<summary>Kodak 彩负与反转片 · 10 款</summary>
+
+[![Kodak E100、E100VS、Ektar、Image、Color Plus、Gold、Ultra Max 和三款 Portra](docs/images/edge-kodak.jpg)](docs/images/edge-kodak.jpg)
+
+</details>
+
+<details>
+<summary>Fujichrome、Fujicolor 与 Fujifilm · 9 款</summary>
+
+[![Velvia、Provia、Fujicolor、Superia 和 Fujifilm 的边字与识别带](docs/images/edge-fuji.jpg)](docs/images/edge-fuji.jpg)
+
+</details>
+
+25 款均支持 135 系列，其中 14 款提供专用 120 边字，其余在 120 下使用通用边字。仿真图案用于视觉排版，码值由预设或手动输入生成。[查看字形参考、参数范围和适用画幅](docs/film-edge-simulations.md)。
 
 ## 索引图示例
 
@@ -36,13 +74,13 @@
 
 ### 1. 在线使用
 
-访问：[https://judian99.github.io/film-index-generator/](https://judian99.github.io/film-index-generator/)
+打开[海带索引图 FILM](https://ohsobrkn.github.io/film-index-generator/)。手机和平板可展开各步骤，点击「适合」按可用宽度查看整行。
 
-### 2. 下载 Release 压缩包
+### 2. 下载压缩包
 
 本项目是纯前端静态网页，无需安装依赖或运行构建命令。
 
-1. 前往 [Releases 页面](https://github.com/Judian99/film-index-generator/releases)，下载最新版本的 ZIP 压缩包。
+1. 下载[当前主分支的 ZIP 压缩包](https://github.com/ohsobrkn/film-index-generator/archive/refs/heads/main.zip)。
 2. 将压缩包完整解压到本地文件夹。
 3. 进入解压后的目录，用浏览器打开 `index.html`。
 
@@ -51,7 +89,7 @@
 如需获取最新源码或参与开发，可以克隆仓库：
 
 ```bash
-git clone https://github.com/Judian99/film-index-generator.git
+git clone https://github.com/ohsobrkn/film-index-generator.git
 cd film-index-generator
 ```
 
@@ -61,7 +99,7 @@ cd film-index-generator
 
 1. 点击“选择或拖入扫描件”，或直接把 JPG/PNG/WebP 文件拖入窗口。
 2. 等待图片加载完成，自动生成索引图。
-3. 使用侧栏调整排版、画幅和胶片外观；背景可选淡黄纸底、纯白或高斯模糊。
+3. 在侧栏选择胶卷和画幅，调整齿孔与边字。背景可选纸底、纯白、透明 PNG 或高斯模糊。在「信息栏设置」填写胶卷、日期、相机和备注，可从暗盒库选图。常用布局可保存为排版预设。
 4. 点击“观片台”或按 `F` 进入沉浸检片模式。移动鼠标在整张索引上使用观片器，滚轮无极调节倍率（1X–60X）；左键单击切换聚焦/非聚焦模式，按 `Esc` 退出。触控设备可点按切换聚焦。
 5. 点击“导出索引图”下载 PNG 或 JPG。导出弹窗可保持当前比例，也可选择 A4 竖向（1:√2）或横向（√2:1）；A4 模式会自动优化每行张数并居中扩展画布，不裁切照片。
 
@@ -121,7 +159,7 @@ cd film-index-generator
 
 ## 胶卷型号
 
-### 内置型号(缓慢更新)
+### 内置型号
 
 提供常见胶卷型号下拉选择，每种型号包含名称、边字字样、冲洗工艺等预设信息。
 
@@ -138,12 +176,21 @@ cd film-index-generator
 
 ## 隐私说明
 
-- 图片只在浏览器本地读取和绘制，不上传服务器
-- 不写入额外元数据
-- 自定义型号数据保存在浏览器 localStorage 中，清除浏览器数据会丢失
+- 本地扫描件在浏览器中读取、绘制和导出。使用网盘导入、在线暗盒库或外部字体等功能时会发起相应的网络请求。
+- 自定义型号、仿真参数和排版预设保存在当前浏览器中，清除站点数据会丢失。自定义型号的 JSON 导出仅包含自建型号。
+- 原图级 PNG 对大图采用分块输出。可用分辨率受设备内存和浏览器限制，真实尺寸打印会写入打印密度。
 
+## 开发与致谢
 
-## 关于作者
+本项目基于 [Judian99/film-index-generator](https://github.com/Judian99/film-index-generator) 二次开发。有关模块划分、性能测试与移动端验证，见[架构说明](ARCHITECTURE.md)和[优化记录](docs/optimization-2026-12-15.md)。
+
+在仓库根目录使用 Node.js 运行回归测试。
+
+```bash
+node --test test/*.test.js workers/test/*.test.js
+```
+
+### 原作者
 
 - 小红书：3661182800
 - 抖音：69530829181

@@ -327,13 +327,16 @@
 
     beginStripSurface(ctx, x, y, options.stripW, options.stripH, options, buildPath);
     const geometry = FilmFrame135.drawFrame(ctx, item, frameX, frameY, options);
+    const simulated = window.FilmEdges?.enabled(options);
+    if (simulated && options.showEdgeText) {
+      window.FilmEdges.draw(ctx, x, y, options.stripW, options.stripH, rowInfo, options);
+    }
     if (options.showSprockets) {
-      const topZoneY = y + options.textH - options.textSprocketShift;
-      const bottomZoneY = y + options.stripH - options.textH - options.sprocketH + options.textSprocketShift;
+      const [topZoneY, bottomZoneY] = FilmFrame135.sprocketZones(y, options.stripH, options);
       FilmFrame135.drawSprockets(ctx, x, topZoneY, options.stripW, options, null, "center");
       FilmFrame135.drawSprockets(ctx, x, bottomZoneY, options.stripW, options, null, "center");
     }
-    if (options.showEdgeText) {
+    if (options.showEdgeText && !simulated) {
       if (options.is120) {
         drawEdgeTextTop120(ctx, x, y, options.stripW, rowInfo, options);
         drawEdgeTextBottom120(ctx, x, y + options.stripH - options.textH, options.stripW, rowInfo, 0, options);

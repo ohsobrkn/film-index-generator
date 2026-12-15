@@ -2,15 +2,13 @@
  * modules/infoblock.js — 顶部索引信息区块（完整移植自 1.2.0）
  *
  * 功能：FILM / DATE / CAMERA·LENS / REMARKS 四个字段框 + 可选暗盒图（左/右）
- *       4 套模板（classic / modern / lines / noir）× 8 种材质（玻璃 / 跟随 / 纸底 / 纯白 /
+ *       5 套模板（archive / classic / modern / lines / noir）× 8 种材质（玻璃 / 跟随 / 纸底 / 纯白 /
  *       深色 / 牛皮纸 / 羊皮纸 / 透明），不透明度 / 模糊 / 羽化 / 框圆角 / 字段占比 / 字重可调，
  *       预览画布可点暗盒实时调尺寸（50%–300%，含「与框线等宽」磁吸）。
  *
  * 衔接（全部为 1.3.0 app.js 中已存在的 MERGE HOOK，不改写上游逻辑）：
  *   H3 computeLayout  → 预留顶部高度，返回带 contentY / infoBlockRect 的布局
  *   H4 paintOverlay   → 照片行之前绘制信息区块（预览画布同时记录暗盒命中矩形）
- *   H5 beforeRender   → 复位渲染倍率（预览恒为 1x）
- *   H6 getExportRenderLayout → 仅记录导出倍率（本模块不接管 A4 布局），使模糊像素随倍率缩放
  *
  * 依赖：1.3.0 的 .field / .checkbox-row / .text-button / .frame-export-* 组件与设计令牌。
  * 资源：fonts/FOT-MatissePro-*.otf（懒加载单字重）、textures/{kraft-paper,parchment}.jpg
@@ -72,10 +70,10 @@
   var canisterImage = null;
   var canisterScale = 1;
   var weights = INFO_BLOCK_DEFAULT_WEIGHTS.slice();
-  var renderScale = 1;
   var loadedFontWeight = "";
   var fontRequests = new Map();
   var textureCache = { kraft: null, parchment: null };
+  var textureRequests = {};
   var grainTile = null;
   var filmSampleCache = { key: "", canvas: null };
   var hitRect = null;
@@ -120,10 +118,6 @@
 
   /* ===== 2. 设置采集（UI → options） ===== */
 
-  function exportBlurScale() {
-    return renderScale > 0 ? renderScale : 1;
-  }
-
   function currentSide() {
     return el.side && el.side.value === "left" ? "left" : "right";
   }
@@ -132,7 +126,7 @@
     var blurValue = clamp(el.blur ? Number(el.blur.value) : 24, 0, 40);
     return {
       showInfoBlock: Boolean(el.enabled && el.enabled.checked),
-      infoBlockTemplate: ["classic", "modern", "lines", "noir"].indexOf(el.template && el.template.value) >= 0
+      infoBlockTemplate: ["archive", "classic", "modern", "lines", "noir"].indexOf(el.template && el.template.value) >= 0
         ? el.template.value
         : "classic",
       infoBlockBg: ["glass", "follow", "paper", "white", "dark", "kraft", "parchment", "none"]
@@ -143,7 +137,8 @@
       infoBlockRadius: clamp(el.radius ? Number(el.radius.value) : 0, 0, 100),
       infoBlockFontWeight: clamp(el.font ? Number(el.font.value) : 600, 300, 900),
       infoBlockOpacity: clamp(el.opacity ? Number(el.opacity.value) : 100, 10, 100) / 100,
-      infoBlockBlurPx: blurValue * exportBlurScale(),
+      infoBlockBlurPx: blurValue,
+      infoBlockValues: el.values.map(function (field) { return field.value.trim(); }),
       infoBlockCanister: canisterImage,
       infoBlockCanisterScale: clamp(canisterScale, CANISTER_SCALE_MIN, CANISTER_SCALE_MAX)
     };
@@ -151,6 +146,7 @@
 
   function applyOptions(options) {
     var settings = readOptions();
+    settings.infoBlockBlurPx *= options.renderScale || 1;
     Object.keys(settings).forEach(function (key) {
       options[key] = settings[key];
     });
@@ -178,7 +174,24 @@
 
   /* ===== 4. 绘制基元（全部显式传入 ctx，避免共享可变上下文） ===== */
 
-  function resolveInfoBlockTheme(options) {
+  function isDarkBackdrop(backdrop, rect) {
+    if (!backdrop) return false;
+    var sample = document.createElement("canvas");
+    sample.width = 12;
+    sample.height = 3;
+    var context = sample.getContext("2d");
+    var sx = backdrop.canvas.width / backdrop.w;
+    var sy = backdrop.canvas.height / backdrop.h;
+    context.drawImage(backdrop.canvas, rect.x * sx, rect.y * sy, rect.w * sx, rect.h * sy, 0, 0, 12, 3);
+    var pixels = context.getImageData(0, 0, 12, 3).data;
+    var sum = 0;
+    for (var i = 0; i < pixels.length; i += 4) {
+      sum += pixels[i] * 0.213 + pixels[i + 1] * 0.715 + pixels[i + 2] * 0.072;
+    }
+    return sum / 36 < 136;
+  }
+
+  function resolveInfoBlockTheme(options, rect) {
     var template = options.infoBlockTemplate || "classic";
     var bgChoice = options.infoBlockBg || "glass";
     var bg;
@@ -187,21 +200,23 @@
     else if (bgChoice === "dark") bg = INFO_BLOCK_DARK_BG;
     else if (bgChoice === "none") bg = null;
     else bg = bgChoice;
-    var onDark = bg === INFO_BLOCK_DARK_BG || (bg === "follow" && template === "noir");
+    var adaptive = bg === "glass" || bg === "follow" || !bg;
+    var onDark = bg === INFO_BLOCK_DARK_BG || (adaptive &&
+      (template === "noir" || (template === "archive" && isDarkBackdrop(options.backdrop, rect))));
     var palette = onDark
       ? {
           ink: "#f2efe8",
-          muted: "rgba(242, 239, 232, 0.62)",
+          muted: "rgba(255, 251, 242, 0.87)",
           border: "rgba(242, 239, 232, 0.5)",
           strongBorder: "rgba(242, 239, 232, 0.82)",
-          accent: "#ff6b3d"
+          accent: "#ffbc79"
         }
       : {
           ink: "#2b2620",
-          muted: "rgba(43, 38, 32, 0.55)",
+          muted: "rgba(31, 27, 22, 0.83)",
           border: "rgba(43, 38, 32, 0.4)",
           strongBorder: "rgba(43, 38, 32, 0.78)",
-          accent: "#c8371e"
+          accent: "#a02f1d"
         };
     return {
       template: template,
@@ -251,23 +266,19 @@
 
   function ensureInfoBlockTexture(kind) {
     var existing = textureCache[kind];
-    if (existing === false) return null;
-    if (existing) return existing;
+    if (textureRequests[kind]) return existing;
     var src = INFO_BLOCK_TEXTURE_FILES[kind];
-    if (!src) {
-      textureCache[kind] = false;
-      return null;
-    }
-    textureCache[kind] = false;
-    var img = new Image();
-    img.onload = function () {
-      textureCache[kind] = img;
-      scheduleRender();
-    };
-    img.onerror = function () {
-      textureCache[kind] = false;
-    };
-    img.src = src;
+    if (!src) return null;
+    textureRequests[kind] = new Promise(function (resolve) {
+      var img = new Image();
+      img.onload = function () {
+        textureCache[kind] = img;
+        resolve();
+        scheduleRender();
+      };
+      img.onerror = function () { resolve(); };
+      img.src = src;
+    });
     return null;
   }
 
@@ -295,42 +306,30 @@
     var sx = (iw - srcW) / 2;
     var sy = (ih - srcH) / 2;
     c.save();
-    if (blur > 0) c.filter = "blur(" + blur + "px)";
+    var nativeBlur = "filter" in c;
+    if (blur > 0 && nativeBlur) c.filter = "blur(" + blur + "px)";
     c.globalAlpha = alpha;
     c.drawImage(img, sx, sy, srcW, srcH, rect.x - bleed, rect.y - bleed, destW, destH);
     c.restore();
+    if (!nativeBlur) FilmFrameShared.blurSurface(c, blur);
   }
 
-  function drawInfoBlockGlass(c, rect, options, theme, isFrosted, sampleCanvas) {
-    var canvas = sampleCanvas || c.canvas;
-    if (!canvas || !canvas.width || !canvas.height) return;
+  function drawInfoBlockGlass(c, rect, options, theme, isFrosted) {
     var blur = Math.max(0, options.infoBlockBlurPx || 0);
-    var scale = isFrosted ? 1.18 : 1;
-    var saturate = isFrosted ? 0.72 : 0.9;
-    var bleed = Math.round(blur * 2 + 10);
-    var cw = canvas.width;
-    var ch = canvas.height;
-    var cx = rect.x + rect.w / 2;
-    var cy = rect.y + rect.h / 2;
-    var destW = rect.w + bleed * 2;
-    var destH = rect.h + bleed * 2;
-    var srcW = destW / scale;
-    var srcH = destH / scale;
-    var sx = cx - srcW / 2;
-    var sy = cy - srcH / 2;
-    var dx = rect.x - bleed;
-    var dy = rect.y - bleed;
-    if (sx < 0) { dx -= sx * scale; sx = 0; }
-    if (sy < 0) { dy -= sy * scale; sy = 0; }
-    var overX = sx + srcW - cw;
-    if (overX > 0) { sx -= overX; dx += overX * scale; }
-    var overY = sy + srcH - ch;
-    if (overY > 0) { sy -= overY; dy += overY * scale; }
-
-    c.save();
-    c.filter = "blur(" + blur + "px) saturate(" + saturate + ")";
-    c.drawImage(canvas, sx, sy, srcW, srcH, dx, dy, destW, destH);
-    c.restore();
+    var bg = options.backdrop;
+    if (bg) {
+      var scale = isFrosted ? 1.08 : 1;
+      var origin = options.materialOrigin;
+      c.save();
+      var nativeBlur = "filter" in c;
+      if (nativeBlur) c.filter = "blur(" + blur + "px) saturate(" + (isFrosted ? 0.72 : 0.9) + ")";
+      c.drawImage(bg.canvas,
+        rect.x - origin.x * scale - rect.w * (scale - 1) / 2,
+        rect.y - origin.y * scale - rect.h * (scale - 1) / 2,
+        bg.w * scale, bg.h * scale);
+      c.restore();
+      if (!nativeBlur) FilmFrameShared.blurSurface(c, blur);
+    }
 
     var tone = theme.onDark
       ? "rgba(31, 33, 38, 0.92)"
@@ -341,9 +340,9 @@
     c.fillRect(rect.x - 2, rect.y - 2, rect.w + 4, rect.h + 4);
     c.restore();
 
-    if (isFrosted && !theme.onDark) {
+    if (isFrosted) {
       var sheen = c.createLinearGradient(rect.x, rect.y, rect.x + rect.w * 0.7, rect.y + rect.h);
-      sheen.addColorStop(0, "rgba(255, 255, 255, 0.2)");
+      sheen.addColorStop(0, theme.onDark ? "rgba(255,255,255,0.06)" : "rgba(255,255,255,0.2)");
       sheen.addColorStop(0.5, "rgba(255, 255, 255, 0.05)");
       sheen.addColorStop(1, "rgba(255, 255, 255, 0)");
       c.fillStyle = sheen;
@@ -423,12 +422,11 @@
     layer.height = layerH;
     var lctx = layer.getContext("2d");
     if (!lctx) return;
-    var mainCanvas = c.canvas;
 
     lctx.save();
     lctx.setTransform(1, 0, 0, 1, -originX, -originY);
     if (flags.isTranslucent) {
-      drawInfoBlockGlass(lctx, rect, options, theme, theme.bg === "glass", mainCanvas);
+      drawInfoBlockGlass(lctx, rect, options, theme, theme.bg === "glass");
     } else if (flags.isTexture) {
       drawInfoBlockTexture(lctx, rect, options, theme.bg);
     } else if (theme.bg) {
@@ -456,17 +454,14 @@
     bleedLayer.height = layerH;
     var bctx = bleedLayer.getContext("2d");
     if (bctx) {
+      var nativeEdge = "filter" in bctx;
       bctx.save();
       bctx.setTransform(1, 0, 0, 1, -originX, -originY);
       if (filmSample) {
         bctx.filter = "blur(" + Math.round(feather * 0.45) + "px) saturate(1.15)";
         bctx.globalAlpha = 0.5;
         var pad = feather * 0.5;
-        bctx.drawImage(
-          filmSample,
-          rect.x - pad, rect.y - pad * 0.6, rect.w + pad * 2, rect.h + pad * 1.2,
-          rect.x - pad, rect.y - pad * 0.6, rect.w + pad * 2, rect.h + pad * 1.2
-        );
+        bctx.drawImage(filmSample, rect.x - pad, rect.y - pad * 0.6, rect.w + pad * 2, rect.h + pad * 1.2);
       }
       bctx.filter = "blur(" + Math.round(feather * 0.4) + "px)";
       bctx.globalAlpha = theme.onDark ? 0.16 : 0.2;
@@ -489,26 +484,34 @@
       }, Math.max(0, r - coreInset));
       bctx.fill();
       bctx.restore();
+      if (!nativeEdge) FilmFrameShared.blurSurface(bctx, Math.round(feather * 0.45));
     }
     lctx.save();
     lctx.setTransform(1, 0, 0, 1, 0, 0);
-    lctx.drawImage(bleedLayer, originX, originY);
+    lctx.drawImage(bleedLayer, 0, 0);
     lctx.restore();
 
-    // 羽化蒙版：模糊圆角矩形 → 由内向外透明度渐变，四周自然消散
-    lctx.save();
-    lctx.setTransform(1, 0, 0, 1, -originX, -originY);
-    lctx.globalCompositeOperation = "destination-in";
-    lctx.filter = "blur(" + Math.round(feather * 0.42) + "px)";
-    lctx.fillStyle = "#ffffff";
+    // 羽化蒙版独立于文字和暗盒。WebKit 无原生 filter 时只对蒙版执行软件模糊。
+    var mask = document.createElement("canvas");
+    mask.width = layerW;
+    mask.height = layerH;
+    var maskCtx = mask.getContext("2d");
+    var maskBlur = Math.round(feather * 0.42);
+    var nativeMask = "filter" in maskCtx;
+    maskCtx.translate(-originX, -originY);
+    if (nativeMask) maskCtx.filter = "blur(" + maskBlur + "px)";
     var inset = feather * 0.5;
-    traceInfoBlockPath(lctx, {
+    traceInfoBlockPath(maskCtx, {
       x: rect.x + inset,
       y: rect.y + inset,
       w: Math.max(1, rect.w - inset * 2),
       h: Math.max(1, rect.h - inset * 2)
     }, Math.max(0, r - inset));
-    lctx.fill();
+    maskCtx.fill();
+    if (!nativeMask) FilmFrameShared.blurSurface(maskCtx, maskBlur);
+    lctx.save();
+    lctx.globalCompositeOperation = "destination-in";
+    lctx.drawImage(mask, 0, 0);
     lctx.restore();
 
     // 合成回主画布（不修改主画布变换：流式导出会给 ctx 预置瓦片偏移 translate）
@@ -517,18 +520,124 @@
     c.restore();
   }
 
+  // 整张信息栏只生成一次材质。字、线和暗盒仍在目标画布上按原分辨率绘制。
+  function drawMaterial(c, rect, r, options, theme, items) {
+    if (!theme.bg) return;
+    if (!options.material) {
+      var scale = Math.min(1, ("filter" in c ? 2048 : 1024) / rect.w, 1024 / rect.h);
+      var layer = document.createElement("canvas");
+      layer.width = Math.ceil(rect.w * scale);
+      layer.height = Math.ceil(rect.h * scale);
+      var context = layer.getContext("2d");
+      var local = { x: 0, y: 0, w: layer.width, h: layer.height };
+      var settings = Object.assign({}, options, {
+        materialOrigin: { x: rect.x * scale, y: rect.y * scale },
+        infoBlockBlurPx: options.infoBlockBlurPx * scale
+      });
+      if (options.backdrop) {
+        settings.backdrop = {
+          canvas: options.backdrop.canvas,
+          w: options.backdrop.w * scale,
+          h: options.backdrop.h * scale
+        };
+      }
+      var glass = theme.bg === "glass" || theme.bg === "follow";
+      var paper = theme.bg === "kraft" || theme.bg === "parchment";
+      if (options.infoBlockFeather) {
+        drawInfoBlockFeathered(context, local, r * scale, settings, theme, {
+          isTranslucent: glass, isTexture: paper, blur: settings.infoBlockBlurPx
+        }, items);
+      } else if (glass) {
+        drawInfoBlockGlass(context, local, settings, theme, theme.bg === "glass");
+      } else if (paper) {
+        drawInfoBlockTexture(context, local, settings, theme.bg);
+      } else {
+        context.fillStyle = theme.bg;
+        context.fillRect(0, 0, layer.width, layer.height);
+      }
+      options.material = layer;
+    }
+    c.save();
+    traceInfoBlockPath(c, rect, r);
+    c.clip();
+    c.drawImage(options.material, rect.x, rect.y, rect.w, rect.h);
+    c.restore();
+  }
+
+  function writeValue(c, text, x, y, width, size, weight, theme) {
+    if (!text || width <= 0) return;
+    c.fillStyle = theme.ink;
+    c.textBaseline = "middle";
+    c.textAlign = "left";
+    c.font = weight + " " + size + "px \"Matisse Pro\", serif";
+    var measured = c.measureText(text).width;
+    if (measured > width) {
+      size *= Math.max(0.64, width / measured);
+      c.font = weight + " " + size + "px \"Matisse Pro\", serif";
+      if (c.measureText(text).width > width) {
+        var chars = Array.from(text);
+        while (chars.length && c.measureText(chars.join("") + "…").width > width) chars.pop();
+        text = chars.join("") + "…";
+      }
+    }
+    c.fillText(text, x, y, width);
+  }
+
+  function drawArchive(c, fields, defs, total, options, theme, count) {
+    var h = Math.min(fields.h, fields.w / 5.2);
+    var top = fields.y + (fields.h - h) / 2;
+    var x = fields.x + h * 0.09;
+    var w = fields.w - h * 0.18;
+    var stroke = Math.max(1, h * 0.005);
+    var measure = options.is120 ? "120" : options.isHalfFrame ? "135 HALF" : options.isWide135 ? "135 WIDE" : "135";
+    c.save();
+    c.textBaseline = "middle";
+    c.textAlign = "left";
+    if (options.infoBlockBg === "none" || options.infoBlockOpacity < 0.48) {
+      c.shadowColor = theme.onDark ? "#100f0d" : "#fffdfa";
+      c.shadowBlur = h * 0.028;
+    }
+    c.fillStyle = theme.accent;
+    c.fillRect(x, top + h * 0.072, h * 0.034, h * 0.156);
+    c.fillStyle = theme.ink;
+    c.font = options.infoBlockFontWeight + " " + h * 0.171 + "px \"Matisse Pro\", serif";
+    c.fillText("Film Index", x + h * 0.089, top + h * 0.158);
+    c.textAlign = "right";
+    c.fillStyle = theme.muted;
+    c.font = "600 " + h * 0.098 + "px monospace";
+    c.fillText(measure + "  /  " + String(count).padStart(2, "0") + (count === 1 ? " FRAME" : " FRAMES"),
+      x + w, top + h * 0.16, w * 0.54);
+    c.textAlign = "left";
+    c.fillStyle = theme.border;
+    c.fillRect(x, top + h * 0.315, w, stroke);
+    var gap = h * 0.11;
+    defs.forEach(function (def, i) {
+      var width = (w - gap * 3) * def.weight / total;
+      c.fillStyle = theme.ink;
+      c.font = "600 " + h * 0.101 + "px Arial, sans-serif";
+      c.fillText(def.label, x, top + h * 0.487, width);
+      writeValue(c, options.infoBlockValues[i], x, top + h * 0.72, width,
+        h * 0.143, options.infoBlockFontWeight, theme);
+      c.fillStyle = theme.border;
+      c.fillRect(x, top + h * 0.9, width, stroke);
+      c.fillStyle = theme.strongBorder;
+      c.fillRect(x, top + h * 0.88, stroke, h * 0.024);
+      c.fillRect(x + width - stroke, top + h * 0.88, stroke, h * 0.024);
+      x += width + gap;
+    });
+    c.restore();
+  }
+
   /* ===== 5. 信息区块主体 ===== */
 
   function drawInfoBlock(c, rect, options, items, isPreview) {
-    var theme = resolveInfoBlockTheme(options);
+    var theme = options.infoTheme || (options.infoTheme = resolveInfoBlockTheme(options, rect));
     var rBase = options.is120
       ? Math.max(2, Math.round(options.frameW * 0.004))
       : Math.max(6, Math.round(options.frameW * 0.015));
     var radiusT = clamp(Number(options.infoBlockRadius) || 0, 0, 100) / 100;
     var featherOn = Boolean(options.infoBlockFeather);
-    var blur = options.infoBlockBlurPx || 0;
     var isTranslucent = theme.bg === "glass" || theme.bg === "follow";
-    var isTexture = theme.bg === "kraft" || theme.bg === "parchment";
 
     // ── 几何先行：外框圆角必须与字段框圆角取同一个值 ──
     var pad = rect.h * 0.07;
@@ -538,7 +647,7 @@
       w: rect.w - pad * 2,
       h: rect.h - pad * 2
     };
-    var zoneW = options.infoBlockCanister ? Math.round(inner.h * 0.92) : 0;
+    var zoneW = options.infoBlockCanister ? Math.round(Math.min(inner.h * 0.92, inner.w * 0.24)) : 0;
     var fieldsGap = zoneW ? Math.round(inner.h * 0.1) : 0;
     var canisterOnLeft = options.infoBlockCanisterSide === "left";
     var canisterRect = null;
@@ -593,26 +702,8 @@
     var boxR = radiusT > 0
       ? Math.min(Math.round(Math.min(fields.h, usableW / defs.length) * 0.2 * radiusT), Math.floor(boxRLimit))
       : 0;
-    var r = Math.max(rBase, boxR);
-
-    if (featherOn) {
-      drawInfoBlockFeathered(c, rect, r, options, theme, { isTranslucent: isTranslucent, isTexture: isTexture, blur: blur }, items);
-    } else {
-      c.save();
-      traceInfoBlockPath(c, rect, r);
-      c.clip();
-      if (isTranslucent) {
-        drawInfoBlockGlass(c, rect, options, theme, theme.bg === "glass");
-      } else if (isTexture) {
-        drawInfoBlockTexture(c, rect, options, theme.bg);
-      } else if (theme.bg) {
-        if (blur > 0) c.filter = "blur(" + blur + "px)";
-        c.fillStyle = theme.bg;
-        var bleed = blur * 2 + 2;
-        c.fillRect(rect.x - bleed, rect.y - bleed, rect.w + bleed * 2, rect.h + bleed * 2);
-      }
-      c.restore();
-    }
+    var r = theme.template === "archive" ? rect.h * (0.035 + 0.2 * radiusT) : Math.max(rBase, boxR);
+    drawMaterial(c, rect, r, options, theme, items);
 
     // 半透明材质边缘：1px 半透明白色高光描边（羽化时取消硬描边）
     if (isTranslucent && !featherOn) {
@@ -629,13 +720,25 @@
       c.save();
       traceInfoBlockPath(c, rect, r);
       c.clip();
+      c.beginPath();
+      c.rect(canisterOnLeft ? rect.x : fields.x + fields.w, rect.y, zoneW + fieldsGap + pad, rect.h);
+      c.clip();
       c.drawImage(options.infoBlockCanister, canisterRect.x, canisterRect.y, canisterRect.w, canisterRect.h);
       c.restore();
-      if (isPreview) hitRect = { x: canisterRect.x, y: canisterRect.y, w: canisterRect.w, h: canisterRect.h };
+      if (isPreview) {
+        var left = Math.max(canisterRect.x, canisterOnLeft ? rect.x : fields.x + fields.w);
+        var right = Math.min(canisterRect.x + canisterRect.w, canisterOnLeft ? fields.x : rect.x + rect.w);
+        var top = Math.max(canisterRect.y, rect.y);
+        hitRect = { x: left, y: top, w: right - left, h: Math.min(rect.y + rect.h, canisterRect.y + canisterRect.h) - top };
+      }
     } else if (isPreview) {
       hitRect = null;
     }
 
+    if (theme.template === "archive") {
+      drawArchive(c, fields, defs, totalWeight, options, theme, items.length);
+      return;
+    }
     var lineWidth = Math.max(1, options.frameW * 0.005);
     var inset = Math.round(fields.h * 0.07);
     // 字号以 135 观感为基准，窄画幅再按字段框宽度二次收缩
@@ -696,7 +799,11 @@
         c.stroke();
       }
       c.fillStyle = accent ? theme.accent : theme.muted;
-      c.fillText(def.label, colX + inset, labelY);
+      var insetX = Math.min(inset, width * 0.1);
+      c.font = labelFont(fontSize);
+      c.fillText(def.label, colX + insetX, labelY, width - insetX * 2);
+      writeValue(c, options.infoBlockValues[index], colX + insetX, fields.y + fields.h * 0.6,
+        width - insetX * 2, fields.h * 0.15, options.infoBlockFontWeight, theme);
       colX += width + boxGap;
     });
     c.restore();
@@ -706,12 +813,12 @@
 
   function computeLayout(itemCount, options, baseFn) {
     applyOptions(options);
-    var base = baseFn();
     if (!options.showInfoBlock) {
       hitRect = null;
       geom = null;
       return undefined;
     }
+    var base = baseFn();
     var refBlockH = Math.round(options.frameW * 1.02);
     var blockH = refBlockH;
     var blockGap = options.rowGap;
@@ -725,6 +832,9 @@
       var canvasW135 = 6 * options.frameW + 5 * gap135 + stripPad135 * 2 + margin135 * 2 + options.sheetPad * 2;
       blockH = Math.max(24, Math.min(refBlockH, Math.round((base.canvasW / canvasW135) * refBlockH)));
       blockGap = Math.max(6, Math.round(blockH * (options.rowGap / refBlockH)));
+    }
+    if (options.infoBlockTemplate === "archive") {
+      blockH = Math.min(blockH, Math.round((base.canvasW - 2 * options.sheetPad) / 5.3));
     }
     var contentY = blockH + blockGap;
     return {
@@ -763,7 +873,14 @@
       w: block.w,
       h: block.h
     };
+    var bounds = payload.cullRect;
+    if (bounds && (rect.y + rect.h < bounds.y || rect.y > bounds.y + bounds.height ||
+        rect.x + rect.w < bounds.x || rect.x > bounds.x + bounds.width)) return;
     drawInfoBlock(c, rect, options, payload.items, isPreview);
+    if (isPreview) {
+      el.sampleRect = rect;
+      syncSample();
+    }
     // 字体按需加载：首个渲染用回退字体，加载完成后补渲染一次
     ensureInfoBlockFont(options.infoBlockFontWeight).then(function (loaded) {
       if (loaded && loadedFontWeight !== String(options.infoBlockFontWeight)) {
@@ -776,24 +893,35 @@
   /* ===== 7. UI 注入 ===== */
 
   var UI_HTML = [
+    '<summary><span class="step-no" aria-hidden="true">05</span><span class="step-title">信息栏设置</span><span id="stepChipInfo" class="chip"></span></summary>',
+    '<div class="step-body">',
     '<label class="checkbox-row" id="showInfoBlockField">',
     '  <input id="showInfoBlock" type="checkbox" />',
-    '  <span>顶部显示索引信息区块</span>',
+    '  <span>显示顶部信息栏</span>',
     '</label>',
     '<div id="infoBlockFields" hidden>',
+    '  <canvas id="infoBlockSample" aria-label="信息栏预览" hidden></canvas>',
     '  <label class="field">',
-    '    <span>主题模板</span>',
+    '    <span>信息栏样式</span>',
     '    <select id="infoBlockTemplate">',
-    '      <option value="classic" selected>经典胶片（框线 + 红色点缀）</option>',
-    '      <option value="modern">简洁框线（浅框 + 红色强调）</option>',
-    '      <option value="lines">极简线条（竖线分隔）</option>',
-    '      <option value="noir">暗房夜色（深底亮字）</option>',
+    '      <option value="archive" selected>胶片档案</option>',
+    '      <option value="classic">经典胶片</option>',
+    '      <option value="modern">简洁框线</option>',
+    '      <option value="lines">极简线条</option>',
+    '      <option value="noir">暗房夜色</option>',
     '    </select>',
     '  </label>',
+    '  <div class="info-block-values">',
+    '    <label class="field"><span>胶卷</span><input id="infoFilm" type="text" maxlength="60" /></label>',
+    '    <label class="field"><span>日期</span><input id="infoDate" type="text" maxlength="40" /></label>',
+    '    <label class="field"><span>相机 / 镜头</span><input id="infoCamera" type="text" maxlength="90" /></label>',
+    '    <label class="field"><span>备注</span><input id="infoRemarks" type="text" maxlength="90" /></label>',
+    '  </div>',
+    '  <button type="button" class="text-button" id="infoBlockProportionButton">调整字段占比</button>',
     '  <label class="field">',
-    '    <span>区块底色</span>',
+    '    <span>底色与材质</span>',
     '    <select id="infoBlockBg">',
-    '      <option value="glass" selected>磨砂玻璃（亚克力质感）</option>',
+    '      <option value="glass" selected>磨砂玻璃</option>',
     '      <option value="follow">跟随背景样式</option>',
     '      <option value="paper">纸底（不透明）</option>',
     '      <option value="white">纯白（不透明）</option>',
@@ -802,7 +930,6 @@
     '      <option value="parchment">做旧羊皮纸</option>',
     '      <option value="none">透明</option>',
     '    </select>',
-    '    <small class="field-hint">磨砂玻璃会把区块背后的内容放大、模糊并降饱和后透出，搭配「模糊」背景样式效果最佳；「跟随背景」为半透明轻磨砂，与不透明「纸底」可区分；纸张纹理支持不透明度与模糊调节</small>',
     '  </label>',
     '  <label class="field">',
     '    <span>信息字体</span>',
@@ -814,21 +941,15 @@
     '      <option value="800">MatissePro EB（特粗）</option>',
     '      <option value="900">MatissePro UB（超粗）</option>',
     '    </select>',
-    '    <small class="field-hint">FOT-MatissePro 系列，按需加载所选字重</small>',
     '  </label>',
     '  <div class="info-block-range-list" id="infoBlockRangeList">',
-    '    <div class="info-block-peek-head" id="infoBlockPeekHead">',
-    '      <span class="info-block-peek-title">索引信息区块</span>',
-    '      <output id="infoBlockActiveValue" for="infoBlockOpacity infoBlockBlur infoBlockRadius" aria-live="polite"></output>',
-    '      <button type="button" class="text-button" id="infoBlockPeekDone">完成</button>',
-    '    </div>',
     '    <label class="field info-block-range-field">',
-    '      <span class="field-label-row">区块不透明度 <output id="infoBlockOpacityValue" for="infoBlockOpacity">60%</output></span>',
+    '      <span class="field-label-row">不透明度 <output id="infoBlockOpacityValue" for="infoBlockOpacity">60%</output></span>',
     '      <input id="infoBlockOpacity" type="range" min="10" max="100" step="1" value="60" list="infoBlockOpacityTicks" />',
     '      <datalist id="infoBlockOpacityTicks"></datalist>',
     '    </label>',
     '    <label class="field info-block-range-field">',
-    '      <span class="field-label-row">区块模糊 <output id="infoBlockBlurValue" for="infoBlockBlur">24px</output></span>',
+    '      <span class="field-label-row">模糊 <output id="infoBlockBlurValue" for="infoBlockBlur">24px</output></span>',
     '      <input id="infoBlockBlur" type="range" min="0" max="40" step="1" value="24" list="infoBlockBlurTicks" />',
     '      <datalist id="infoBlockBlurTicks"></datalist>',
     '    </label>',
@@ -836,18 +957,11 @@
     '      <span class="field-label-row">框圆角 <output id="infoBlockRadiusValue" for="infoBlockRadius">0%</output></span>',
     '      <input id="infoBlockRadius" type="range" min="0" max="100" step="1" value="0" list="infoBlockRadiusTicks" />',
     '      <datalist id="infoBlockRadiusTicks"></datalist>',
-    '      <small class="field-hint">0% 保持当前样式，上调时外框与四个字段框的圆角取同一值、内外一致同步变化</small>',
     '    </label>',
     '  </div>',
     '  <label class="checkbox-row" id="infoBlockFeatherField">',
     '    <input id="infoBlockFeather" type="checkbox" />',
     '    <span>边缘羽化（融入背景）</span>',
-    '  </label>',
-    '  <small class="field-hint">开启后信息栏四周由清晰硬边变为柔和渐隐，边缘渗入下方胶片的模糊色彩与光影；关闭则恢复清晰矩形边界</small>',
-    '  <label class="field">',
-    '    <span>字段占比（FILM / DATE / CAMERA·LENS / REMARKS）</span>',
-    '    <button type="button" class="text-button" id="infoBlockProportionButton">调整字段占比…</button>',
-    '    <small class="field-hint">在弹窗中微调各字段宽度占比，实时预览</small>',
     '  </label>',
     '  <label class="field">',
     '    <span>暗盒位置</span>',
@@ -856,14 +970,16 @@
     '      <option value="left">左侧</option>',
     '    </select>',
     '  </label>',
-    '  <label class="field">',
-    '    <span>暗盒图片（建议透明底 PNG）</span>',
-    '    <input id="infoBlockImageInput" type="file" accept="image/png,image/webp,image/gif,image/jpeg" />',
-    '    <small class="field-hint">导入后按「暗盒位置」放置并垂直居中；单击预览画布中的暗盒可弹出菜单调整尺寸（50%–300%）</small>',
-    '  </label>',
-    '  <button type="button" class="text-button" id="canisterLibraryButton">从暗盒图片库选择…</button>',
+    '  <div class="field" role="group" aria-label="暗盒图片">',
+    '    <span>暗盒图片</span>',
+    '    <input id="infoBlockImageInput" hidden type="file" accept="image/png,image/webp,image/gif,image/jpeg" />',
+    '    <div class="info-block-image-actions">',
+    '      <button type="button" class="text-button" id="infoBlockUpload">本地上传</button>',
+    '      <button type="button" class="text-button" id="canisterLibraryButton">从暗盒库选择</button>',
+    '    </div>',
+    '  </div>',
     '  <button type="button" class="text-button" id="infoBlockImageClear" hidden>移除暗盒图片</button>',
-    '</div>'
+    '</div></div>'
   ].join("\n");
 
   var PROPORTION_HTML = [
@@ -926,17 +1042,14 @@
   ].join("\n");
 
   function injectUi() {
-    var modal = document.getElementById("exportModal");
-    if (!modal) return false;
-    var controls = modal.querySelector(".frame-export-controls");
-    if (controls && !document.getElementById("showInfoBlock")) {
-      var anchor = controls.querySelector(".physical-toggle");
-      var holder = document.createElement("div");
+    var steps = document.querySelector(".controls .steps");
+    if (!steps) return false;
+    if (!document.getElementById("showInfoBlock")) {
+      var holder = document.createElement("details");
+      holder.id = "stepInfo";
+      holder.className = "step workflow-panel";
       holder.innerHTML = UI_HTML;
-      var fragment = document.createDocumentFragment();
-      while (holder.firstChild) fragment.appendChild(holder.firstChild);
-      if (anchor) controls.insertBefore(fragment, anchor);
-      else controls.appendChild(fragment);
+      steps.appendChild(holder);
     }
     if (!document.getElementById("infoBlockProportionModal")) {
       var host = document.createElement("div");
@@ -963,8 +1076,10 @@
     el.opacityValue = document.getElementById("infoBlockOpacityValue");
     el.blurValue = document.getElementById("infoBlockBlurValue");
     el.radiusValue = document.getElementById("infoBlockRadiusValue");
-    el.activeValue = document.getElementById("infoBlockActiveValue");
-    el.peekDone = document.getElementById("infoBlockPeekDone");
+    el.panel = document.getElementById("stepInfo");
+    el.sample = document.getElementById("infoBlockSample");
+    el.chip = document.getElementById("stepChipInfo");
+    el.values = Array.from(el.fields.querySelectorAll(".info-block-values input"));
     el.feather = document.getElementById("infoBlockFeather");
     el.side = document.getElementById("infoBlockCanisterSide");
     el.imageInput = document.getElementById("infoBlockImageInput");
@@ -993,85 +1108,30 @@
     if (el.radiusValue && el.radius) el.radiusValue.textContent = el.radius.value + "%";
   }
 
-  /* ===== 8. 三滑块悬浮（peek） ===== */
+  /* ===== 8. 侧栏预览 ===== */
 
-  var RANGE_META = [
-    { key: "opacity", label: "区块不透明度", unit: "%" },
-    { key: "blur", label: "区块模糊", unit: "px" },
-    { key: "radius", label: "框圆角", unit: "%" }
-  ];
-
-  function clearModalAnimationInlineStyles() {
-    var modal = document.getElementById("exportModal");
-    if (!modal) return;
-    var backdrop = modal.querySelector(".frame-export-backdrop");
-    var container = modal.querySelector(".frame-export-container");
-    if (window.gsap && typeof window.gsap.killTweensOf === "function") {
-      window.gsap.killTweensOf([backdrop, container]);
-    }
-    if (backdrop) backdrop.style.opacity = "";
-    if (container) {
-      container.style.opacity = "";
-      container.style.transform = "";
-    }
+  function syncInfoPanel() {
+    el.fields.hidden = !el.enabled.checked;
+    el.chip.textContent = el.enabled.checked ? el.template.selectedOptions[0]?.textContent || "经典胶片" : "已关闭";
+    el.chip.classList.toggle("is-live", el.enabled.checked);
+    updateRangeOutputs();
   }
 
-  function enterPeek() {
-    var modal = document.getElementById("exportModal");
-    if (!modal || modal.hidden) return;
-    if (modal.classList.contains("export-peek")) return;
-    clearModalAnimationInlineStyles();
-    modal.classList.add("export-peek");
-  }
-
-  function exitPeek() {
-    var modal = document.getElementById("exportModal");
-    if (!modal || !modal.classList.contains("export-peek")) return;
-    modal.classList.remove("export-peek");
-    setActiveRange(null);
-  }
-
-  function setActiveRange(key) {
-    var active = null;
-    RANGE_META.forEach(function (meta) {
-      var input = el[meta.key];
-      var row = input && typeof input.closest === "function" ? input.closest(".info-block-range-field") : null;
-      var isActive = meta.key === key;
-      if (row) row.classList.toggle("is-active", isActive);
-      if (isActive) active = { meta: meta, input: input };
-    });
-    if (el.activeValue) {
-      el.activeValue.textContent = active && active.input
-        ? active.meta.label + " · " + active.input.value + active.meta.unit
-        : "";
-    }
-  }
-
-  function bindPeek() {
-    RANGE_META.forEach(function (meta) {
-      var input = el[meta.key];
-      if (!input) return;
-      input.addEventListener("pointerdown", enterPeek);
-      input.addEventListener("focus", enterPeek);
-      input.addEventListener("input", function () {
-        updateRangeOutputs();
-        enterPeek();
-        setActiveRange(meta.key);
-      });
-      input.addEventListener("change", function () {
-        updateRangeOutputs();
-        setActiveRange(null);
-      });
-    });
-    if (el.peekDone) el.peekDone.addEventListener("click", exitPeek);
-    // 点弹窗空白 / Esc 退出悬浮（条件挂在 document 上，避免与滑块拖拽竞争）
-    document.addEventListener("pointerdown", function (event) {
-      var modal = document.getElementById("exportModal");
-      if (!modal || !modal.classList.contains("export-peek")) return;
-      if (event.target.closest && event.target.closest("#infoBlockRangeList")) return;
-      if (event.target.closest && event.target.closest("#infoBlockPeekHead")) return;
-      exitPeek();
-    }, true);
+  function syncSample() {
+    var rect = el.sampleRect;
+    var canvas = previewCanvas();
+    var sample = el.sample;
+    sample.hidden = !rect || !rt().state.items.length || !el.enabled.checked;
+    if (sample.hidden) return;
+    var width = Math.min(960, rect.w);
+    var height = Math.round(width * rect.h / rect.w);
+    if (sample.width !== width) sample.width = width;
+    if (sample.height !== height) sample.height = height;
+    // Reserve the preview's aspect ratio before the panel measures its expanded height.
+    if (!el.panel.open) return;
+    var context = sample.getContext("2d");
+    context.clearRect(0, 0, width, height);
+    context.drawImage(canvas, rect.x, rect.y, rect.w, rect.h, 0, 0, width, height);
   }
 
   /* ===== 9. 字段占比弹窗 ===== */
@@ -1126,11 +1186,17 @@
     if (el.proportionButton) {
       el.proportionButton.addEventListener("click", function () {
         syncProportionControls();
-        if (el.proportionModal) el.proportionModal.hidden = false;
+        if (el.proportionModal) {
+          el.proportionModal.hidden = false;
+          document.body.style.overflow = "hidden";
+          document.getElementById("infoBlockProportionClose").focus();
+        }
       });
     }
     var close = function () {
       if (el.proportionModal) el.proportionModal.hidden = true;
+      document.body.style.overflow = "";
+      el.proportionButton?.focus({ preventScroll: true });
     };
     ["infoBlockProportionClose", "infoBlockProportionDone"].forEach(function (id) {
       var btn = document.getElementById(id);
@@ -1277,13 +1343,8 @@
       }
       if (el.proportionModal && !el.proportionModal.hidden) {
         event.stopPropagation();
-        el.proportionModal.hidden = true;
+        document.getElementById("infoBlockProportionClose").click();
         return;
-      }
-      var modal = document.getElementById("exportModal");
-      if (modal && modal.classList.contains("export-peek")) {
-        event.stopPropagation();
-        exitPeek();
       }
     }, true);
   }
@@ -1315,7 +1376,7 @@
     // 捕获阶段拦截：命中暗盒时不启动 1.3.0 的拖拽 / 平移状态机，松开未拖动才弹菜单
     document.addEventListener("pointerdown", function (event) {
       var canvas = previewCanvas();
-      if (!canvas || event.target !== canvas) return;
+      if (!canvas || event.target !== canvas || rt()?.state.isExporting) return;
       if (!hitCanister(event)) return;
       press = { x: event.clientX, y: event.clientY, moved: false };
       event.stopPropagation();
@@ -1356,6 +1417,9 @@
 
   function bindImageSource() {
     if (el.imageInput) {
+      document.getElementById("infoBlockUpload").addEventListener("click", function () {
+        el.imageInput.click();
+      });
       el.imageInput.addEventListener("change", function () {
         var file = el.imageInput.files && el.imageInput.files[0];
         if (!file) return;
@@ -1382,7 +1446,7 @@
   function bindControls() {
     if (!el.enabled) return;
     el.enabled.addEventListener("change", function () {
-      if (el.fields) el.fields.hidden = !el.enabled.checked;
+      syncInfoPanel();
       saveEnabled(el.enabled.checked);
       if (!el.enabled.checked) {
         hitRect = null;
@@ -1390,12 +1454,14 @@
       }
       scheduleRender();
     });
-    [el.template, el.bg, el.font, el.opacity, el.blur, el.radius, el.feather, el.side].forEach(function (control) {
-      if (!control) return;
-      control.addEventListener("input", scheduleRender);
-      control.addEventListener("change", scheduleRender);
-    });
-    updateRangeOutputs();
+    function update() {
+      syncInfoPanel();
+      scheduleRender();
+    }
+    el.fields.addEventListener("input", update);
+    el.fields.addEventListener("change", update);
+    el.panel.addEventListener("toggle", syncSample);
+    syncInfoPanel();
   }
 
   /* ===== 14. 注册 ===== */
@@ -1406,14 +1472,11 @@
     computeLayout: computeLayout,
     /** H4：照片行之前绘制信息区块 */
     paintOverlay: paintOverlay,
-    /** H5：预览恒为 1x，复位模糊的倍率换算 */
     beforeRender: function () {
-      renderScale = 1;
-    },
-    /** H6：记录导出倍率（不接管导出布局，返回 undefined 让 1.3.0 继续） */
-    getExportRenderLayout: function (itemCount, scale) {
-      renderScale = clamp(Number(scale) || 1, 1, 4);
-      return undefined;
+      if (!rt().state.items.length) {
+        el.sampleRect = null;
+        el.sample.hidden = true;
+      }
     },
     // —— 对外 API（canister 模块使用） ——
     setCanisterImage: setCanisterImage,
@@ -1423,6 +1486,12 @@
       if (button) button.click();
     },
     getOptions: readOptions,
+    prepareExport: function (options) {
+      if (!options.showInfoBlock) return;
+      var kind = options.infoBlockBg;
+      if (INFO_BLOCK_TEXTURE_FILES[kind]) ensureInfoBlockTexture(kind);
+      return Promise.all([ensureInfoBlockFont(options.infoBlockFontWeight), textureRequests[kind]]);
+    },
     /** 调试/自动化：读取预览画布上的暗盒几何（不影响渲染） */
     getDebug: function () {
       return { hitRect: hitRect, geom: geom, canisterScale: canisterScale, weights: weights.slice() };
@@ -1431,7 +1500,7 @@
       weights = readStoredWeights();
       canisterScale = readStoredScale();
       if (!injectUi()) {
-        console.error("[infoblock] 导出弹窗缺失，模块未启用");
+        console.error("[infoblock] 侧栏缺失，模块未启用");
         return;
       }
       cacheEl();
@@ -1444,7 +1513,6 @@
       fillTickDatalist(document.getElementById("infoBlockRadiusTicks"), 0, 100, 1);
       fillTickDatalist(document.getElementById("canisterMenuTicks"), 50, 300, 5);
       bindControls();
-      bindPeek();
       bindProportion();
       bindCanisterMenu();
       bindCanvasHit();
