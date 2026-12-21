@@ -10,8 +10,8 @@ function setup() {
   const context = {
     save() {}, restore() {}, drawImage() {}, fillRect() {}, strokeRect() {},
     beginPath() {}, moveTo() {}, lineTo() {}, stroke() {},
-    measureText(text) { return { width: text.length * 8 }; },
-    fillText(text, x, y, width) { labels.push({ text, x, width, font: this.font }); },
+    measureText(text) { return { width: text.length * 8, actualBoundingBoxDescent: text === "5207" ? 4 : 9 }; },
+    fillText(text, x, y, width) { labels.push({ text, x, y, width, font: this.font }); },
     createImageData(w, h) { return { data: new Uint8ClampedArray(w * h * 4) }; },
     putImageData(image) { masks.push(image.data); }
   };
@@ -59,6 +59,22 @@ test("all five templates retain the original values, fonts and sizes after hidin
     if (template === "archive") {
       assert.equal(fields[2].width, fields[0].width * 2);
       assert.ok(Math.abs(fields[2].x + fields[2].width + fields[0].x - 720) < 0.001);
+    }
+  }
+});
+
+test("underlined values share a small clearance below the ink regardless of glyph depth", () => {
+  const { draw, options, labels } = setup();
+  const h = 120 * 0.86;
+  const top = 120 * 0.07;
+  for (const template of ["archive", "lines"]) {
+    options.infoBlockTemplate = template;
+    labels.length = 0;
+    draw();
+    const rule = top + (template === "archive" ? h * 0.9 : h * 0.975 - 0.5);
+    for (const text of ["5207", "Shanghai"]) {
+      const bottom = labels.find(f => f.text === text).y + (text === "5207" ? 4 : 9);
+      assert.ok(Math.abs(rule - bottom - h * 0.04) < 0.001);
     }
   }
 });

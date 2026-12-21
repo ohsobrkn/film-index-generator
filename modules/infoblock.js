@@ -499,7 +499,7 @@
     c.restore();
   }
 
-  function writeValue(c, text, x, y, width, size, options, theme) {
+  function writeValue(c, text, x, y, width, size, options, theme, alignBottom) {
     if (!text || width <= 0) return;
     c.fillStyle = theme.ink;
     c.textBaseline = "middle";
@@ -515,6 +515,8 @@
         text = chars.join("") + "…";
       }
     }
+    // 按缩放、截断后的实际字底对齐，避免中英文或不同字号贴线程度不一。
+    if (alignBottom) y -= c.measureText(text).actualBoundingBoxDescent ?? size * 0.5;
     c.fillText(text, x, y, width);
   }
 
@@ -556,13 +558,14 @@
     c.fillStyle = theme.border;
     c.fillRect(x, top + h * 0.315, w, stroke);
     var gap = h * 0.11;
+    var ruleY = top + h * 0.9;
     defs.forEach(function (def) {
       var width = (w - gap * (defs.length - 1)) * def.weight / total;
       c.fillStyle = theme.ink;
       writeLabel(c, def, x, top + h * 0.487, width, h * 0.101, options);
-      writeValue(c, def.value, x, top + h * 0.72, width, h * 0.143 * def.valueScale, options, theme);
+      writeValue(c, def.value, x, ruleY - h * 0.04, width, h * 0.143 * def.valueScale, options, theme, true);
       c.fillStyle = theme.border;
-      c.fillRect(x, top + h * 0.9, width, stroke);
+      c.fillRect(x, ruleY, width, stroke);
       c.fillStyle = theme.strongBorder;
       c.fillRect(x, top + h * 0.88, stroke, h * 0.024);
       c.fillRect(x + width - stroke, top + h * 0.88, stroke, h * 0.024);
@@ -696,6 +699,8 @@
       c.stroke();
     }
 
+    var baseY = fields.y + fields.h - Math.max(lineWidth, fields.h * 0.025);
+    var valueY = isLines ? baseY - lineWidth / 2 - fields.h * 0.04 : fields.y + fields.h * 0.6;
     var colX = fields.x;
     defs.forEach(function (def, index) {
       var width = (usableW * def.weight) / totalWeight;
@@ -713,7 +718,6 @@
         }
       } else {
         c.strokeStyle = theme.border;
-        var baseY = fields.y + fields.h - Math.max(lineWidth, fields.h * 0.025);
         c.beginPath();
         c.moveTo(colX + width * 0.04, baseY);
         c.lineTo(colX + width * 0.96, baseY);
@@ -723,8 +727,8 @@
       var insetX = Math.min(inset, width * 0.1);
       var labelY = fields.y + inset + fontSize * def.labelScale / 2;
       writeLabel(c, def, colX + insetX, labelY, width - insetX * 2, fontSize, options);
-      writeValue(c, def.value, colX + insetX, fields.y + fields.h * 0.6,
-        width - insetX * 2, fontSize * def.valueScale, options, theme);
+      writeValue(c, def.value, colX + insetX, valueY,
+        width - insetX * 2, fontSize * def.valueScale, options, theme, isLines);
       colX += width + boxGap;
     });
     c.restore();
