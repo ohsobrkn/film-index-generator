@@ -33,7 +33,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap" />
-    <link rel="stylesheet" href="styles.css?v=20261215-tuning" />
+    <link rel="stylesheet" href="styles.css?v=20261222-png" />
     <!-- 扩展模块样式（仅承载模块自注入 UI，不覆盖 1.3.0 既有选择器） -->
     <link rel="stylesheet" href="modules/modules.css?v=20261221-columns" />
   </head>
@@ -387,6 +387,7 @@
           <div>
             <p class="eyebrow">Preview</p>
             <h2 id="statusTitle">等待导入扫描件</h2>
+            <small id="pngProgress" class="field-hint" hidden></small>
           </div>
           <div class="preview-tools" aria-label="预览缩放">
             <div class="tool-group">
@@ -637,6 +638,10 @@
               <span>JPG 质量</span>
               <input id="jpgQuality" type="range" min="70" max="100" value="92" />
             </label>
+            <label class="checkbox-row" id="pngDiskField" hidden>
+              <input id="pngDisk" type="checkbox" checked />
+              <span>直接写入磁盘</span>
+            </label>
             <div class="physical-toggle">
               <label class="checkbox-row">
                 <input id="exportPhysical" type="checkbox" />
@@ -697,6 +702,7 @@
     <script src="film-frame.js?v=20261215-edges"></script>
     <script src="print-physical.js?v=20260923-print"></script>
     <script src="modules/png-scanlines.js?v=20261215-info"></script>
+    <script src="modules/png-stream.js?v=20261222-png"></script>
     <script src="optical-loupe.js"></script>
     <!-- 扩展模块（按依赖顺序加载；注释掉任一 script 即可单独禁用该功能） -->
     <script src="modules/registry.js"></script>
@@ -704,12 +710,12 @@
     <script src="modules/loupe.js"></script>
     <script src="modules/history.js?v=20261215-info"></script>
     <script src="modules/presets.js?v=20261221-columns"></script>
-    <script src="modules/layout.js"></script>
+    <script src="modules/layout.js?v=20261222-pixels"></script>
     <script src="modules/infoblock.js?v=20261221-baseline"></script>
     <script src="modules/canister-search.js?v=20261215-info"></script>
     <script src="modules/canister.js?v=20261215-info"></script>
     <script src="modules/rolls.js"></script>
-    <script src="app.js?v=20261221-leader"></script>
+    <script src="app.js?v=20261222-png"></script>
     <script src="gsap-ui.js?v=20261215-edges"></script>
   </body>
 </html>

@@ -1485,6 +1485,13 @@ input[type="range"]:focus-visible {
   overflow-wrap: anywhere;
 }
 
+#pngProgress {
+  display: block;
+  margin-top: 4px;
+  white-space: pre-line;
+  font-variant-numeric: tabular-nums;
+}
+
 .preview-tools {
   display: flex;
   align-items: center;

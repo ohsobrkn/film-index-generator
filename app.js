@@ -123,6 +123,9 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
   const exportModalPrint = document.getElementById("exportModalPrint");
   const exportModalConfirm = document.getElementById("exportModalConfirm");
   const exportMemoryWarning = document.getElementById("exportMemoryWarning");
+  const pngDiskField = document.getElementById("pngDiskField");
+  const pngDisk = document.getElementById("pngDisk");
+  const pngProgress = document.getElementById("pngProgress");
   const exportPhysical = document.getElementById("exportPhysical");
   const physicalOptions = document.getElementById("physicalOptions");
   const exportDpi = document.getElementById("exportDpi");
@@ -173,6 +176,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     sortRequestGeneration: 0,
     exportHydrationItems: null,
     exportCancelled: false,
+    pngController: null,
     sourceCommitPromise: Promise.resolve(),
     isExporting: false,
     lightTable: {
@@ -405,7 +409,6 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
   const MAX_CANVAS_SIDE = 16384;
   const MAX_CANVAS_AREA = 16384 * 16384;
   const EXPORT_TILE_SIDE = 8192;
-  const PNG_MAX_DIMENSION = 0x7fffffff;
   let previewBackdrop = null;
 
   // 观片器倍率（相对预览显示尺寸的线性放大）无极调节区间
@@ -615,6 +618,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
 
   function updateExportMemoryWarning() {
     const items = state.items;
+    pngDiskField.hidden = true;
     if (!items.length) { exportMemoryWarning.textContent = ""; return; }
 
     let layout;
@@ -639,8 +643,12 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     const memoryWarningThreshold = 500 * 1024 * 1024;
     const preset = exportPagePreset.value;
     const orientation = preset.endsWith("-landscape") ? "横向" : "竖向";
-    if (!exportPhysical.checked && exportScale.value === "full" && shouldStreamPng(layout)) {
-      exportMemoryWarning.textContent = `分块无损导出 · ${layout.canvasW.toLocaleString()} × ${layout.canvasH.toLocaleString()} px`;
+    const pendingOriginals = items.some(item => item.remote && item.remote.quality !== "full");
+    if (!exportPhysical.checked && exportScale.value === "full" && (shouldStreamPng(layout) || pendingOriginals)) {
+      pngDiskField.hidden = typeof window.showSaveFilePicker !== "function" || typeof CompressionStream !== "function";
+      const method = !pngDiskField.hidden && pngDisk.checked ? "分块写盘" : "浏览器下载 · 需缓存完整文件";
+      const size = pendingOriginals ? "获取原图后确定尺寸" : `${layout.canvasW.toLocaleString()} × ${layout.canvasH.toLocaleString()} px`;
+      exportMemoryWarning.textContent = `${method} · ${size}`;
     } else if (estimatedPeakBytes > memoryWarningThreshold) {
       exportMemoryWarning.textContent = `⚠ 导出约需 ${estimatedPeakMB}MB 内存，老旧设备可能闪退，建议降低导出质量或减少照片`;
     } else if (preset !== "free") {
@@ -711,6 +719,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
   }
 
   exportScale.addEventListener("change", updateExportFormatControls);
+  pngDisk.addEventListener("change", updateExportMemoryWarning);
   exportPagePreset.addEventListener("change", () => {
     physicalMarginField.hidden = exportPhysical.checked && exportPagePreset.value === "free";
     updateExportMemoryWarning();
@@ -1398,6 +1407,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
         cancelOriginalDownloads(state.exportHydrationItems);
       } else {
         state.exportCancelled = true;
+        state.pngController?.abort();
         exportButton.disabled = true;
         exportButton.textContent = "正在取消...";
       }
@@ -2800,7 +2810,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     drawLayout(items, options, layout);
 
     const rowCount = layout.rows.length;
-    statusTitle.textContent = `${rowCount} 行索引已生成`;
+    if (pngProgress.hidden) statusTitle.textContent = `${rowCount} 行索引已生成`;
     imageCounter.textContent = `${items.length} 张`;
     emptyState.classList.add("is-hidden");
     // 数量变化时播放渲染落定动画，微调滑块时不重复触发
@@ -2846,59 +2856,21 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     return scale;
   }
 
-  function makeCrc32Table() {
-    return Array.from({ length: 256 }, (_, index) => {
-      let value = index;
-      for (let bit = 0; bit < 8; bit += 1) {
-        value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
-      }
-      return value >>> 0;
-    });
+  function pngFilename() {
+    const page = getExportPageFilenamePart();
+    return ["film-index", page, new Date().toISOString().slice(0, 10), "full-resolution.png"]
+      .filter(Boolean).join("-");
   }
 
-  const CRC32_TABLE = makeCrc32Table();
-  const PNG_SIGNATURE = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
-  const PNG_BAND_BYTES = 24 * 1024 * 1024;
-  const MAX_STREAMED_PNG_BYTES = 1536 * 1024 * 1024;
-
-  function updateCrc32(crc, bytes) {
-    let value = crc;
-    for (let index = 0; index < bytes.length; index += 1) {
-      value = CRC32_TABLE[(value ^ bytes[index]) & 0xff] ^ (value >>> 8);
-    }
-    return value;
+  function pngSize(bytes) {
+    if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GiB`;
+    if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
+    return `${Math.floor(bytes / 1024)} KiB`;
   }
 
-  function createPngChunk(type, data = new Uint8Array()) {
-    const typeBytes = new TextEncoder().encode(type);
-    const buffer = new ArrayBuffer(12 + data.length);
-    const view = new DataView(buffer);
-    view.setUint32(0, data.length, false);
-    const bytes = new Uint8Array(buffer);
-    bytes.set(typeBytes, 4);
-    bytes.set(data, 8);
-    let crc = updateCrc32(0xffffffff, typeBytes);
-    crc = updateCrc32(crc, data);
-    view.setUint32(8 + data.length, (crc ^ 0xffffffff) >>> 0, false);
-    return buffer;
-  }
-
-  function createPngHeader(width, height, colorType = 6) {
-    const data = new Uint8Array(13);
-    const view = new DataView(data.buffer);
-    view.setUint32(0, width, false);
-    view.setUint32(4, height, false);
-    data[8] = 8;
-    data[9] = colorType;
-    data[10] = 0;
-    data[11] = 0;
-    data[12] = 0;
-    return createPngChunk("IHDR", data);
-  }
-
-  function getPngBandHeight(width, remainingHeight, bytesPerPixel = 4) {
-    const rowBytes = width * bytesPerPixel + 1;
-    return Math.max(1, Math.min(remainingHeight, Math.floor(PNG_BAND_BYTES / rowBytes)));
+  function pngTime(seconds) {
+    const s = Math.max(1, Math.ceil(seconds));
+    return s < 60 ? `${s} 秒` : `${Math.floor(s / 60)} 分 ${s % 60} 秒`;
   }
 
   function renderPngBand(items, options, layout, bandY, bandHeight, bytesPerPixel, canvas, tileCtx) {
@@ -2915,6 +2887,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
       try {
         drawLayout(items, options, layout, renderBounds);
         const pixels = tileCtx.getImageData(0, 0, tileWidth, bandHeight);
+        if (tileCtx.isContextLost?.()) throw new Error("PNG_CONTEXT_LOST");
         FilmPng.copySubTile(pixels, scanlines, layout.canvasW, x, bytesPerPixel);
       } finally {
         activeCanvas = previousCanvas;
@@ -2924,78 +2897,54 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     return scanlines;
   }
 
-  async function exportStreamedPng(items, options, layout, sizeLabel, bytesPerPixel = 3) {
-    if (typeof CompressionStream !== "function") {
-      throw new Error("PNG_STREAM_UNSUPPORTED");
-    }
-    if (
-      layout.canvasW > PNG_MAX_DIMENSION ||
-      layout.canvasH > PNG_MAX_DIMENSION ||
-      !Number.isSafeInteger(layout.canvasW * layout.canvasH)
-    ) {
-      throw new Error("PNG_DIMENSIONS_TOO_LARGE");
-    }
-
-    const compression = new CompressionStream("deflate");
-    const writer = compression.writable.getWriter();
-    const reader = compression.readable.getReader();
-    const pngParts = [PNG_SIGNATURE, createPngHeader(layout.canvasW, layout.canvasH, bytesPerPixel === 4 ? 6 : 2)];
-    let pngBytes = PNG_SIGNATURE.byteLength + 25;
+  async function exportStreamedPng(items, options, layout, sizeLabel, fileHandle, filename) {
+    const channels = options.backgroundMode === "transparent" ? 4 : 3;
     const canvas = document.createElement("canvas");
     const tileCtx = canvas.getContext("2d", { willReadFrequently: true });
-    if (!tileCtx) throw new Error("Canvas 2D context unavailable");
-    let streamError;
-    const consumeCompressed = (async () => {
-      while (true) {
-        if (state.exportCancelled) throw new DOMException("Export cancelled", "AbortError");
-        const { done, value } = await reader.read();
-        if (done) break;
-        const chunk = createPngChunk("IDAT", value);
-        pngParts.push(chunk);
-        pngBytes += chunk.byteLength;
-        if (pngBytes > MAX_STREAMED_PNG_BYTES) throw new Error("PNG_FILE_TOO_LARGE");
-      }
-    })().catch((error) => {
-      streamError = error;
-      return reader.cancel(error).catch(() => {});
-    });
-
+    if (!tileCtx) throw new Error("PNG_CONTEXT_LOST");
+    const started = performance.now();
+    let lastUpdate = -Infinity;
+    state.pngController = new AbortController();
     exportButton.disabled = false;
-    try {
-      for (let y = 0; y < layout.canvasH;) {
-        if (state.exportCancelled) throw new DOMException("Export cancelled", "AbortError");
-        const bandHeight = getPngBandHeight(layout.canvasW, layout.canvasH - y, bytesPerPixel);
-        const percent = Math.floor((y / layout.canvasH) * 100);
-        exportButton.textContent = `取消导出（${percent}%）`;
-        statusTitle.textContent = `正在无损压缩原图级 PNG ${percent}%`;
-        const scanlines = renderPngBand(items, options, layout, y, bandHeight, bytesPerPixel, canvas, tileCtx);
-        await writer.write(scanlines);
-        if (streamError) throw streamError;
-        y += bandHeight;
-        await new Promise((resolve) => window.setTimeout(resolve, 0));
+    exportButton.textContent = "取消导出";
+    pngProgress.hidden = false;
+    function updateProgress(rows, bytes) {
+      const now = performance.now();
+      if (state.exportCancelled || now - lastUpdate < 150) return;
+      lastUpdate = now;
+      const fraction = rows / layout.canvasH;
+      const percent = Math.min(99, Math.floor(fraction * 100));
+      statusTitle.textContent = `${fileHandle ? "PNG 写盘" : "PNG 压缩"} ${percent}%`;
+      let estimate = "估算中";
+      if (fraction >= 0.01 && bytes > 33) {
+        const remaining = (now - started) / 1000 * (1 - fraction) / fraction;
+        estimate = `预计 ${pngSize(bytes / fraction)} · 剩余约 ${pngTime(remaining)}`;
       }
-      await writer.close();
-      await consumeCompressed;
-      if (streamError) throw streamError;
-      if (state.exportCancelled) throw new DOMException("Export cancelled", "AbortError");
-      pngParts.push(createPngChunk("IEND"));
-      const blob = new Blob(pngParts, { type: "image/png" });
-      if (blob.size > MAX_STREAMED_PNG_BYTES) throw new Error("PNG_FILE_TOO_LARGE");
-      const pagePart = getExportPageFilenamePart(layout.pagePreset);
-      const filename = ["film-index", pagePart, new Date().toISOString().slice(0, 10), "full-resolution"]
-        .filter(Boolean)
-        .join("-");
-      downloadBlob(blob, `${filename}.png`);
-      showNotice(`原图级索引图已拼接为一张 ${sizeLabel} 像素的 PNG`);
-    } catch (error) {
-      try {
-        await writer.abort(error);
-      } catch {}
-      try {
-        await reader.cancel(error);
-      } catch {}
-      throw streamError || error;
+      pngProgress.textContent = `已生成 ${pngSize(bytes)}\n${estimate}`;
+    }
+    updateProgress(0, 0);
+    try {
+      const { bytes, blob } = await FilmPngStream.write({
+        width: layout.canvasW,
+        height: layout.canvasH,
+        channels,
+        fileHandle,
+        signal: state.pngController.signal,
+        renderBand: (y, count) => renderPngBand(items, options, layout, y, count, channels, canvas, tileCtx),
+        onProgress: updateProgress,
+        onFinalizing(total) {
+          exportButton.disabled = true;
+          exportButton.textContent = "正在保存...";
+          statusTitle.textContent = "正在保存 PNG";
+          pngProgress.textContent = `已生成 ${pngSize(total)}`;
+        },
+      });
+      if (blob) downloadBlob(blob, filename);
+      showNotice(`原图级 PNG ${fileHandle ? "已保存" : "已生成"} · ${sizeLabel} px · ${pngSize(bytes)}`);
     } finally {
+      state.pngController = null;
+      pngProgress.hidden = true;
+      pngProgress.textContent = "";
       canvas.width = canvas.height = 1;
     }
   }
@@ -3125,12 +3074,24 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
   async function exportIndexImage() {
     const originalButtonText = exportButton.textContent;
     const originalButtonDisabled = exportButton.disabled;
+    const fullFilename = pngFilename();
+    let fileHandle = null;
     state.isExporting = true;
     state.exportCancelled = false;
     setSourceEditingLocked(true);
-    exportButton.textContent = "取消原图下载";
 
     try {
+      // The picker needs the confirm click, before any asynchronous original downloads.
+      if (!pngDiskField.hidden && pngDisk.checked && !exportPhysical.checked && exportScale.value === "full") {
+        exportButton.disabled = true;
+        exportButton.textContent = "选择保存位置...";
+        fileHandle = await window.showSaveFilePicker({
+          suggestedName: fullFilename,
+          types: [{ description: "PNG 图像", accept: { "image/png": [".png"] } }],
+        });
+      }
+      exportButton.disabled = false;
+      exportButton.textContent = "取消原图下载";
       const items = await prepareArtworkSources();
       if (!items) return;
 
@@ -3153,7 +3114,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
       const estimatedPeakMB = Math.round(estimatedPeakBytes / 1024 / 1024);
       const memoryWarningThreshold = 500 * 1024 * 1024; // 500MB 阈值
 
-      const stream = isFullResolution && shouldStreamPng(layout);
+      const stream = isFullResolution && (fileHandle !== null || shouldStreamPng(layout));
       if (!stream && estimatedPeakBytes > memoryWarningThreshold) {
         showNotice(
           `导出约需 ${estimatedPeakMB}MB 内存，如遇闪退请降低导出质量或减少照片数量`,
@@ -3178,7 +3139,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
           showNotice(limitMessage);
           return;
         }
-        await exportStreamedPng(items, options, layout, sizeLabel, options.backgroundMode === "transparent" ? 4 : 3);
+        await exportStreamedPng(items, options, layout, sizeLabel, fileHandle, fullFilename);
         return;
       }
 
@@ -3212,15 +3173,23 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
         outputCanvas.width = outputCanvas.height = 1;
       }
     } catch (error) {
-      if (error.name === "AbortError") {
+      if (state.exportCancelled || (error.name === "AbortError" && !fileHandle)) {
         showNotice("原图级 PNG 导出已取消");
+      } else if (error.name === "QuotaExceededError") {
+        showNotice("PNG 保存空间不足，请释放空间或选择其他磁盘后重试");
+      } else if (["NotAllowedError", "SecurityError", "NoModificationAllowedError"].includes(error.name)) {
+        showNotice("无法写入所选位置，请检查权限、文件占用，或取消勾选直接写入磁盘");
       } else if (error.message === "PNG_STREAM_UNSUPPORTED") {
         showNotice("当前浏览器不支持超大 PNG 流式编码，请更新浏览器或改用 3x 导出");
-      } else if (error.message === "PNG_DIMENSIONS_TOO_LARGE" || error.message === "PNG_FILE_TOO_LARGE") {
-        showNotice("原图级 PNG 尺寸或体积过大，请降低尺寸基准、减少照片或改用 3x 导出");
+      } else if (error.message === "PNG_DIMENSIONS_TOO_LARGE") {
+        showNotice("原图级 PNG 像素尺寸无效或超出格式范围，请检查尺寸基准和照片数量");
+      } else if (error.message === "PNG_CONTEXT_LOST") {
+        showNotice("浏览器绘图资源不可用，已停止写入。请关闭其他页面后重试");
+      } else if (error.message === "PNG_BLOB_FAILED" || error instanceof RangeError) {
+        showNotice("浏览器无法分配导出所需的内存，请关闭其他页面或使用直接写入磁盘");
       } else {
         console.error("导出失败", error);
-        showNotice("原图级 PNG 拼接失败，请降低尺寸基准、减少照片或改用 3x 后重试");
+        showNotice(`PNG 导出失败：${error.message || error.name}`);
       }
     } finally {
       state.isExporting = false;

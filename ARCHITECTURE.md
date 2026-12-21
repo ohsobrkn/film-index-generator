@@ -31,13 +31,14 @@ film-index-generator-1.3.0-modular/
 │   ├── film-edge-art.js       # 仿真边字与实扫轮廓
 │   ├── film-edges.js          # 仿真型号、画幅参数、按型号保存与边字绘制
 │   ├── png-scanlines.js       # 原图级分块 PNG 的 RGB / RGBA 扫描行
+│   ├── png-stream.js          # PNG 流式压缩、分块写盘、下载回退与取消
 │   ├── layout.js              # ⑦ A4 真实尺寸 / 单张A4 / PDF（契约就绪，待填充）
 │   ├── rolls.js               # ⑧ 胶卷会话（契约就绪，待填充）
 │   └── modules.css            # 模块自注入 UI 的样式（仅 .ext-*/信息区块/暗盒库/图标）
 ├── workers/  test/  docs/      # 我方工程化资源（1.3.0 Release 包不含）
 ```
 
-**模块依赖**  `film-edge-art.js` 和 `film-edges.js` 按此顺序在 `app.js` 之前加载。`resolveStock()` 合并当前型号参数，预览与导出共享解析后的配置。`png-scanlines.js` 是大图流式导出的依赖。暗盒选择器需要 `canister-search.js` 和 `infoblock.js`。停用扩展时请同时检查调用方。
+**模块依赖**  `film-edge-art.js` 和 `film-edges.js` 按此顺序在 `app.js` 之前加载。`resolveStock()` 合并当前型号参数，预览与导出共享解析后的配置。大图流式导出依赖 `png-scanlines.js` 和 `png-stream.js`。暗盒选择器需要 `canister-search.js` 和 `infoblock.js`。停用扩展时请同时检查调用方。
 
 ## 二、模块划分与耦合边界
 

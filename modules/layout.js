@@ -28,11 +28,11 @@
 
   /** 按页面比例扩展画布（与 1.3.0 createExportPageLayout 的扩张规则一致） */
   function pageSize(contentW, contentH, ratio) {
-    var canvasW = contentW;
-    var canvasH = contentH;
-    if (contentW / contentH > ratio) canvasH = Math.ceil(canvasW / ratio);
-    else canvasW = Math.ceil(contentH * ratio);
-    return { canvasW: canvasW, canvasH: canvasH };
+    // 信息栏会继承均分后的小数行距。保留排版精度，只将最终画布两边向外取整。
+    return {
+      canvasW: Math.ceil(Math.max(contentW, contentH * ratio)),
+      canvasH: Math.ceil(Math.max(contentH, contentW / ratio))
+    };
   }
 
   /** 页面布局：居中偏移 + 内容自身的内部预留（信息区块），与 H6b 语义一致 */
