@@ -17,7 +17,7 @@ film-index-generator-1.3.0-modular/
 ├── styles.css                 # 主题、控件及响应式排版
 ├── film-frame*.js             # 胶片绘制与共享画布工具
 ├── gsap-ui.js / optical-loupe.js / print-physical.js / baidu-pan-config.js
-├── fonts/                     # FOT-MatissePro 6 字重（信息区块模块按需加载）
+├── fonts/                     # Matisse Pro 6 字重、HarmonyOS Sans / SC 和 OPPO Sans 4.0（按需加载）
 ├── textures/                  # kraft / parchment 做旧纸张贴图
 ├── modules/
 │   ├── registry.js            # 注册表 + 聚合 init + 布局/绘制分发器

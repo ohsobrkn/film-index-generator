@@ -32,8 +32,8 @@
 
   function collect() {
     var data = {};
-    document.querySelectorAll(".step-body select, .step-body input").forEach(function (el) {
-      if (el.closest(".ext-module, .info-block-values")) return;
+    document.querySelectorAll(".step-body select, .step-body input, #infoBlockProportionModal input").forEach(function (el) {
+      if (el.closest(".ext-module") || el.matches(".info-block-values input[type=text]")) return;
       if (el.type === "search" || el.type === "file" || el.type === "password") return;
       if (el.type === "radio") {
         if (el.checked) data["radio:" + el.name] = el.value;
@@ -46,6 +46,15 @@
   }
 
   function apply(data) {
+    if (!data || typeof data !== "object") return 0;
+    // 老预设只有片头片尾总开关，且四栏始终可见、字号固定。
+    if ("showLeader" in data && !("leaderOnly" in data)) data = Object.assign({ leaderOnly: false }, data);
+    if ("infoBlockTemplate" in data && !("infoBlockLabelFont" in data)) {
+      data = Object.assign({ infoBlockLabelFont: "auto", infoBlockValueFont: "matisse" }, data);
+      document.querySelectorAll(".info-column input[type=checkbox], .info-column-size input").forEach(function (input) {
+        data[input.id] = input.type === "checkbox" ? input.defaultChecked : input.defaultValue;
+      });
+    }
     var count = 0;
     Object.keys(data).forEach(function (key) {
       if (key.indexOf("radio:") === 0) {
@@ -59,7 +68,7 @@
         return;
       }
       var el = document.getElementById(key);
-      if (!el || el.type === "file") return;
+      if (!el || el.type === "file" || el.matches(".info-block-values input[type=text]")) return;
       if (el.type === "checkbox") {
         if (el.checked !== Boolean(data[key])) {
           el.checked = Boolean(data[key]);

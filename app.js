@@ -35,6 +35,8 @@
   const imageCoverageHint = document.getElementById("imageCoverageHint");
   const sprocketsHint = document.getElementById("sprocketsHint");
   const showLeader = document.getElementById("showLeader");
+  const leaderOnly = document.getElementById("leaderOnly");
+  const leaderOnlyField = document.getElementById("leaderOnlyField");
   const leaderHint = document.getElementById("leaderHint");
   const backgroundStyle = document.getElementById("backgroundStyle");
   const backgroundBlurField = document.getElementById("backgroundBlurField");
@@ -563,6 +565,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     imageInSprockets,
     imageInEdgeText,
     showLeader,
+    leaderOnly,
     backgroundStyle,
     backgroundBlur,
     showStripShadow,
@@ -572,6 +575,8 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     control.addEventListener("input", scheduleRender);
     control.addEventListener("change", scheduleRender);
   });
+
+  showLeader.addEventListener("change", updateLeaderControls);
 
   columnsSelect.addEventListener("change", () => {
     if (columnsSelect.disabled || is120Format() || is135WideFormat() || isCroppedHalfFrameMode()) return;
@@ -2005,6 +2010,11 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     return Math.max(1, Math.floor((rowWidthMm + standardGapMm) / (format.imageWidthMm + standardGapMm)));
   }
 
+  function updateLeaderControls() {
+    leaderOnlyField.hidden = showLeader.disabled || !showLeader.checked;
+    leaderOnly.disabled = leaderOnlyField.hidden;
+  }
+
   function updateFrameModeControls() {
     const halfFrame = isHalfFrameMode();
     const cropped = isCroppedHalfFrameMode();
@@ -2047,6 +2057,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     }
 
     showLeader.disabled = format120;
+    updateLeaderControls();
     if (leaderHint) {
       leaderHint.textContent = format120 ? "120 胶片无片头片尾" : "";
       leaderHint.hidden = !format120;
@@ -3330,6 +3341,7 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
         return;
       }
       const { isPhysical, options, layout, meta } = plan;
+      await window.FilmModules?.infoblock?.prepareExport?.(options);
 
       // 打印必须在一张完整画布内完成，不支持流式
       const exceeds =
@@ -3499,6 +3511,7 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
       imageInSprockets: !is120 && imageInSprockets.checked,
       imageInEdgeText: !is120 && imageInEdgeText.checked,
       showLeader: showLeader.checked && !is120,
+      leaderOnly: leaderOnly.checked,
       showStripShadow: showStripShadow.checked,
       backgroundMode: backgroundStyle.value,
       backgroundEnabled: backgroundStyle.value === "blur",
@@ -3620,6 +3633,7 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
       imageInSprockets: !is120 && imageInSprockets.checked,
       imageInEdgeText: !is120 && imageInEdgeText.checked,
       showLeader: showLeader.checked && !is120,
+      leaderOnly: leaderOnly.checked,
       showStripShadow: showStripShadow.checked,
       backgroundMode: backgroundStyle.value,
       backgroundEnabled: backgroundStyle.value === "blur",
@@ -3779,7 +3793,7 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
       rowIdx += 1;
     } while (index < itemCount);
     const lastRow = rows[rows.length - 1];
-    lastRow.trailer = options.showLeader;
+    lastRow.trailer = options.showLeader && !options.leaderOnly;
     lastRow.trimmed = lastRow.count < lastRow.capacity;
     return rows;
   }
@@ -4159,27 +4173,19 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
 
     ctx.beginPath();
 
+    // 单行时片舌和剪口可以同时存在，左右端分别构造。
+    let leftR = r;
     if (rowInfo.leader) {
       // 片头舌：上半条被裁掉，舌部保留下半（含完整下排齿孔），过渡弧线位于上方。
-      // 从舌部左缘起，沿切边（上）走到弧脚，S 形弧线平滑升到全高上缘，
-      // 再走完整上缘 → 右缘 → 下缘 → 回到舌尖，两角圆角收尾（经典 135 片舌形状）
       const { cutY, footX, curveW, tongueR } = leaderGeometry(x, y, stripH, options);
+      leftR = tongueR;
       ctx.moveTo(x, cutY + tongueR);
       ctx.arcTo(x, cutY, x + tongueR, cutY, tongueR);
       ctx.lineTo(footX - curveW, cutY);
       ctx.bezierCurveTo(footX - curveW * 0.5, cutY, footX - curveW * 0.5, y, footX, y);
-      ctx.lineTo(xr - r, y);
-      ctx.arcTo(xr, y, xr, y + stripH, r);
-      ctx.lineTo(xr, y + stripH - r);
-      ctx.arcTo(xr, y + stripH, xr - r, y + stripH, r);
-      ctx.lineTo(x + tongueR, y + stripH);
-      ctx.arcTo(x, y + stripH, x, y + stripH - tongueR, tongueR);
-      ctx.lineTo(x, cutY + tongueR);
-      ctx.closePath();
-      return;
+    } else {
+      ctx.moveTo(x + r, y);
     }
-
-    ctx.moveTo(x + r, y);
 
     if (rowInfo.trailer) {
       // 剪刀切口：深度受尾帧外侧实际留白限制，避免负外边距时侵入画面。
@@ -4199,10 +4205,12 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
       ctx.arcTo(xr, y + stripH, xr - r, y + stripH, r);
     }
 
-    ctx.lineTo(x + r, y + stripH);
-    ctx.arcTo(x, y + stripH, x, y, r);
-    ctx.lineTo(x, y + r);
-    ctx.arcTo(x, y, x + r, y, r);
+    ctx.lineTo(x + leftR, y + stripH);
+    ctx.arcTo(x, y + stripH, x, y, leftR);
+    if (!rowInfo.leader) {
+      ctx.lineTo(x, y + r);
+      ctx.arcTo(x, y, x + r, y, r);
+    }
 
     ctx.closePath();
   }

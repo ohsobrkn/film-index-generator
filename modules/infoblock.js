@@ -11,7 +11,7 @@
  *   H4 paintOverlay   → 照片行之前绘制信息区块（预览画布同时记录暗盒命中矩形）
  *
  * 依赖：1.3.0 的 .field / .checkbox-row / .text-button / .frame-export-* 组件与设计令牌。
- * 资源：fonts/FOT-MatissePro-*.otf（懒加载单字重）、textures/{kraft-paper,parchment}.jpg
+ * 资源：fonts/ 内的 Matisse Pro、HarmonyOS Sans、OPPO Sans 4.0，textures/ 内的纸张纹理
  *
  * 对外 API（供 modules/canister.js 使用）：
  *   FilmModules.infoblock.setCanisterImage(bitmap, label) / hasCanister() / openLibraryPicker()
@@ -55,7 +55,18 @@
   var CANISTER_SCALE_MIN = 0.5;
   var CANISTER_SCALE_MAX = 3;
   var INFO_BLOCK_DEFAULT_WEIGHTS = [0.85, 1, 1.45, 1.1];
+  var FIELDS = [
+    { key: "Film", name: "胶卷", label: "FILM", limit: 60 },
+    { key: "Date", name: "日期", label: "DATE", limit: 40 },
+    { key: "Camera", name: "相机 / 镜头", label: "CAMERA / LENS", limit: 90 },
+    { key: "Remarks", name: "备注", label: "REMARKS", limit: 90 }
+  ];
   var MATISSE_WEIGHT_FILES = { 300: "L", 500: "M", 600: "DB", 700: "B", 800: "EB", 900: "UB" };
+  var VARIABLE_FONTS = {
+    harmony: { name: "HarmonyOS Sans", file: "HarmonyOS_Sans.ttf", weights: "40 900" },
+    harmonySC: { name: "HarmonyOS Sans SC", file: "HarmonyOS_Sans_SC.ttf", weights: "40 900" },
+    oppo: { name: "OPPO Sans 4.0", file: "OPPO Sans 4.0.ttf", weights: "100 700" }
+  };
   var INFO_BLOCK_DARK_BG = "#1f2126";
   var INFO_BLOCK_TEXTURE_FILES = {
     kraft: "textures/kraft-paper.jpg",
@@ -65,17 +76,17 @@
   var STORE_WEIGHTS = "infoBlockWeights";
   var STORE_SCALE = "infoBlockCanisterScale";
   var STORE_ENABLED = "haidai-info-block-on";
+  var STORE_COLUMNS = "haidai-info-columns";
 
   var el = {};
   var canisterImage = null;
   var canisterScale = 1;
   var weights = INFO_BLOCK_DEFAULT_WEIGHTS.slice();
-  var loadedFontWeight = "";
   var fontRequests = new Map();
   var textureCache = { kraft: null, parchment: null };
   var textureRequests = {};
   var grainTile = null;
-  var filmSampleCache = { key: "", canvas: null };
+  var featherMask = null;
   var hitRect = null;
   var geom = null;
 
@@ -122,23 +133,39 @@
     return el.side && el.side.value === "left" ? "left" : "right";
   }
 
+  function visibleColumns() {
+    return el.columns.filter(function (col) { return col.visible.checked; }).map(function (col) {
+      return {
+        label: col.field.label,
+        value: col.input.value.trim(),
+        weight: weights[col.index],
+        labelScale: Number(col.labelSize.value) / 100,
+        valueScale: Number(col.valueSize.value) / 100
+      };
+    });
+  }
+
   function readOptions() {
     var blurValue = clamp(el.blur ? Number(el.blur.value) : 24, 0, 40);
+    var columns = visibleColumns();
     return {
-      showInfoBlock: Boolean(el.enabled && el.enabled.checked),
+      showInfoBlock: Boolean(el.enabled.checked && (columns.length || canisterImage)),
       infoBlockTemplate: ["archive", "classic", "modern", "lines", "noir"].indexOf(el.template && el.template.value) >= 0
         ? el.template.value
         : "classic",
       infoBlockBg: ["glass", "follow", "paper", "white", "dark", "kraft", "parchment", "none"]
         .indexOf(el.bg && el.bg.value) >= 0 ? el.bg.value : "glass",
       infoBlockWeights: weights.slice(),
+      infoBlockColumns: columns,
+      infoBlockLabelFont: el.labelFont.value || "auto",
+      infoBlockValueFont: el.valueFont.value || "matisse",
       infoBlockCanisterSide: currentSide(),
       infoBlockFeather: Boolean(el.feather && el.feather.checked),
       infoBlockRadius: clamp(el.radius ? Number(el.radius.value) : 0, 0, 100),
       infoBlockFontWeight: clamp(el.font ? Number(el.font.value) : 600, 300, 900),
       infoBlockOpacity: clamp(el.opacity ? Number(el.opacity.value) : 100, 10, 100) / 100,
       infoBlockBlurPx: blurValue,
-      infoBlockValues: el.values.map(function (field) { return field.value.trim(); }),
+      infoBlockValues: el.columns.map(function (col) { return col.input.value.trim(); }),
       infoBlockCanister: canisterImage,
       infoBlockCanisterScale: clamp(canisterScale, CANISTER_SCALE_MIN, CANISTER_SCALE_MAX)
     };
@@ -153,23 +180,59 @@
     return options;
   }
 
-  /* ===== 3. 字体（按需加载单个字重） ===== */
+  /* ===== 3. 预览、导出与打印共用按需加载的字体 ===== */
 
-  function ensureInfoBlockFont(weight) {
-    var key = String(weight);
+  function labelFamily(options) {
+    return options.infoBlockLabelFont === "auto"
+      ? (options.infoBlockTemplate === "archive" ? "sans" : "matisse")
+      : options.infoBlockLabelFont;
+  }
+
+  function fontStyle(family, weight, size) {
+    var stack = '"Matisse Pro", serif';
+    if (family === "sans") stack = "sans-serif";
+    if (family === "harmony") stack = '"HarmonyOS Sans", "HarmonyOS Sans SC", sans-serif';
+    if (family === "oppo") {
+      stack = '"OPPO Sans 4.0", sans-serif';
+      weight = Math.min(weight, 700);
+    }
+    return weight + " " + size + "px " + stack;
+  }
+
+  function loadFont(family, weight) {
+    var variable = VARIABLE_FONTS[family];
+    var key = variable ? family : "matisse-" + weight;
     if (fontRequests.has(key)) return fontRequests.get(key);
-    var suffix = MATISSE_WEIGHT_FILES[key] || "DB";
     if (typeof FontFace !== "function") return Promise.resolve(false);
-    var face = new FontFace("Matisse Pro", "url(fonts/FOT-MatissePro-" + suffix + ".otf)", { weight: key });
+    var file = variable ? variable.file : "FOT-MatissePro-" + (MATISSE_WEIGHT_FILES[weight] || "DB") + ".otf";
+    var face = new FontFace(variable ? variable.name : "Matisse Pro", 'url("fonts/' + file + '")',
+      { weight: variable ? variable.weights : String(weight) });
     var request = face.load().then(function (loaded) {
       document.fonts.add(loaded);
+      scheduleRender();
       return true;
     }).catch(function (error) {
       console.error("信息区块字体加载失败", error);
+      showNotice("信息栏字体加载失败，暂用替代字体");
       return false;
     });
     fontRequests.set(key, request);
     return request;
+  }
+
+  function ensureInfoBlockFonts(options) {
+    var families = new Set();
+    if (options.infoBlockTemplate === "archive") families.add("matisse");
+    if (options.infoBlockColumns.length) families.add(labelFamily(options));
+    options.infoBlockColumns.forEach(function (column) {
+      if (!column.value) return;
+      families.add(options.infoBlockValueFont);
+      if (options.infoBlockValueFont === "harmony" && /[\u3000-\u9fff\uf900-\ufaff\uff00-\uffef]/u.test(column.value)) {
+        families.add("harmonySC");
+      }
+    });
+    families.delete("sans");
+    return Array.from(families, function (family) { return loadFont(family, options.infoBlockFontWeight); });
   }
 
   /* ===== 4. 绘制基元（全部显式传入 ctx，避免共享可变上下文） ===== */
@@ -361,167 +424,37 @@
     }
   }
 
-  // 胶片色彩采样：信息栏绘制在照片行之前，画布上还没有胶片，改用首行源位图直接合成
-  function getInfoBlockFilmSample(items) {
-    var picks = (items || []).filter(function (item) {
-      return item && (item.source || item.originalSource);
-    }).slice(0, 6);
-    if (!picks.length) return null;
-    var key = picks.map(function (item) {
-      return item.id + ":" + (item.editVersion || 0) + ":" + (item.sourceGeneration || 0);
-    }).join(",");
-    if (key === filmSampleCache.key) return filmSampleCache.canvas;
-    var canvas = null;
-    try {
-      canvas = document.createElement("canvas");
-      canvas.width = 120;
-      canvas.height = 40;
-      var sctx = canvas.getContext("2d");
-      if (sctx) {
-        var cellW = canvas.width / picks.length;
-        picks.forEach(function (item, index) {
-          var src = item.source || item.originalSource;
-          var w = item.width || item.originalWidth || src.width || 1;
-          var h = item.height || item.originalHeight || src.height || 1;
-          sctx.drawImage(src, 0, 0, w, h, index * cellW, 0, cellW, canvas.height);
-        });
-      } else {
-        canvas = null;
-      }
-    } catch (error) {
-      canvas = null;
+  // 按到圆角轮廓的内距平滑淡出，最外圈像素完全透明，不依赖浏览器的 blur 截断范围。
+  function getFeatherMask(w, h, radius) {
+    var shortSide = Math.min(w, h);
+    var fade = Math.max(1, shortSide * 0.17);
+    var r = Math.min(shortSide * 0.37, fade + radius * 0.72);
+    if (featherMask && featherMask.w === w && featherMask.h === h && featherMask.r === r) {
+      return featherMask.canvas;
     }
-    filmSampleCache = { key: key, canvas: canvas };
-    return canvas;
-  }
-
-  function drawInfoBlockFeathered(c, rect, r, options, theme, flags, items) {
-    var feather = clamp(Math.round(rect.h * 0.18), 8, Math.round(rect.h * 0.4));
-    var blur = flags.blur;
-    if (typeof c.getTransform === "function") {
-      var tf = c.getTransform();
-      var devX = tf.a * rect.x + tf.c * rect.y + tf.e;
-      var devY = tf.b * rect.x + tf.d * rect.y + tf.f;
-      var devW = tf.a * rect.w;
-      var devH = tf.d * rect.h;
-      var span = feather * 2 + 4;
-      if (devX + devW < -span || devY + devH < -span
-        || devX > c.canvas.width + span || devY > c.canvas.height + span) {
-        return;
-      }
-    }
-    var bleed = Math.round(feather * 1.6 + blur * 2 + 4);
-    var originX = Math.round(rect.x - bleed);
-    var originY = Math.round(rect.y - bleed);
-    var layerW = Math.ceil(rect.w + bleed * 2);
-    var layerH = Math.ceil(rect.h + bleed * 2);
-    if (layerW <= 0 || layerH <= 0) return;
-
-    var layer = document.createElement("canvas");
-    layer.width = layerW;
-    layer.height = layerH;
-    var lctx = layer.getContext("2d");
-    if (!lctx) return;
-
-    lctx.save();
-    lctx.setTransform(1, 0, 0, 1, -originX, -originY);
-    if (flags.isTranslucent) {
-      drawInfoBlockGlass(lctx, rect, options, theme, theme.bg === "glass");
-    } else if (flags.isTexture) {
-      drawInfoBlockTexture(lctx, rect, options, theme.bg);
-    } else if (theme.bg) {
-      if (blur > 0) lctx.filter = "blur(" + blur + "px)";
-      lctx.fillStyle = theme.bg;
-      var solidBleed = blur * 2 + 2;
-      lctx.fillRect(rect.x - solidBleed, rect.y - solidBleed, rect.w + solidBleed * 2, rect.h + solidBleed * 2);
-      lctx.filter = "none";
-    }
-    var glow = lctx.createRadialGradient(
-      rect.x + rect.w * 0.42, rect.y + rect.h * 0.4, Math.min(rect.w, rect.h) * 0.1,
-      rect.x + rect.w / 2, rect.y + rect.h / 2, Math.max(rect.w, rect.h) * 0.72
-    );
-    glow.addColorStop(0, "rgba(255, 255, 255, 0)");
-    glow.addColorStop(0.72, "rgba(255, 255, 255, 0.02)");
-    glow.addColorStop(1, theme.onDark ? "rgba(255, 255, 255, 0.08)" : "rgba(255, 255, 255, 0.12)");
-    lctx.fillStyle = glow;
-    lctx.fillRect(rect.x, rect.y, rect.w, rect.h);
-    lctx.restore();
-
-    // 边缘色彩渗透层：胶片模糊色彩 + 片基暖色，只保留边缘环带
-    var filmSample = getInfoBlockFilmSample(items);
-    var bleedLayer = document.createElement("canvas");
-    bleedLayer.width = layerW;
-    bleedLayer.height = layerH;
-    var bctx = bleedLayer.getContext("2d");
-    if (bctx) {
-      var nativeEdge = "filter" in bctx;
-      bctx.save();
-      bctx.setTransform(1, 0, 0, 1, -originX, -originY);
-      if (filmSample) {
-        bctx.filter = "blur(" + Math.round(feather * 0.45) + "px) saturate(1.15)";
-        bctx.globalAlpha = 0.5;
-        var pad = feather * 0.5;
-        bctx.drawImage(filmSample, rect.x - pad, rect.y - pad * 0.6, rect.w + pad * 2, rect.h + pad * 1.2);
-      }
-      bctx.filter = "blur(" + Math.round(feather * 0.4) + "px)";
-      bctx.globalAlpha = theme.onDark ? 0.16 : 0.2;
-      bctx.fillStyle = theme.onDark ? "#6b4a2a" : "#e0b072";
-      var warmPad = feather * 0.4;
-      bctx.fillRect(rect.x - warmPad, rect.y - warmPad, rect.w + warmPad * 2, rect.h + warmPad * 2);
-      bctx.restore();
-
-      bctx.save();
-      bctx.setTransform(1, 0, 0, 1, -originX, -originY);
-      bctx.globalCompositeOperation = "destination-out";
-      bctx.filter = "blur(" + Math.round(feather * 0.5) + "px)";
-      bctx.fillStyle = "#ffffff";
-      var coreInset = feather * 0.6;
-      traceInfoBlockPath(bctx, {
-        x: rect.x + coreInset,
-        y: rect.y + coreInset,
-        w: Math.max(1, rect.w - coreInset * 2),
-        h: Math.max(1, rect.h - coreInset * 2)
-      }, Math.max(0, r - coreInset));
-      bctx.fill();
-      bctx.restore();
-      if (!nativeEdge) FilmFrameShared.blurSurface(bctx, Math.round(feather * 0.45));
-    }
-    lctx.save();
-    lctx.setTransform(1, 0, 0, 1, 0, 0);
-    lctx.drawImage(bleedLayer, 0, 0);
-    lctx.restore();
-
-    // 羽化蒙版独立于文字和暗盒。WebKit 无原生 filter 时只对蒙版执行软件模糊。
     var mask = document.createElement("canvas");
-    mask.width = layerW;
-    mask.height = layerH;
-    var maskCtx = mask.getContext("2d");
-    var maskBlur = Math.round(feather * 0.42);
-    var nativeMask = "filter" in maskCtx;
-    maskCtx.translate(-originX, -originY);
-    if (nativeMask) maskCtx.filter = "blur(" + maskBlur + "px)";
-    var inset = feather * 0.5;
-    traceInfoBlockPath(maskCtx, {
-      x: rect.x + inset,
-      y: rect.y + inset,
-      w: Math.max(1, rect.w - inset * 2),
-      h: Math.max(1, rect.h - inset * 2)
-    }, Math.max(0, r - inset));
-    maskCtx.fill();
-    if (!nativeMask) FilmFrameShared.blurSurface(maskCtx, maskBlur);
-    lctx.save();
-    lctx.globalCompositeOperation = "destination-in";
-    lctx.drawImage(mask, 0, 0);
-    lctx.restore();
-
-    // 合成回主画布（不修改主画布变换：流式导出会给 ctx 预置瓦片偏移 translate）
-    c.save();
-    c.drawImage(layer, originX, originY);
-    c.restore();
+    mask.width = w;
+    mask.height = h;
+    var context = mask.getContext("2d");
+    var pixels = context.createImageData(w, h);
+    for (var y = 0; y < h; y++) {
+      var dy = Math.min(y, h - 1 - y);
+      for (var x = 0; x < w; x++) {
+        var dx = Math.min(x, w - 1 - x);
+        var distance = dx < r && dy < r
+          ? r - Math.hypot(r - dx, r - dy)
+          : Math.min(dx, dy);
+        var t = Math.max(0, Math.min(1, distance / fade));
+        pixels.data[(y * w + x) * 4 + 3] = 255 * t * t * (3 - 2 * t);
+      }
+    }
+    context.putImageData(pixels, 0, 0);
+    featherMask = { w: w, h: h, r: r, canvas: mask };
+    return mask;
   }
 
   // 整张信息栏只生成一次材质。字、线和暗盒仍在目标画布上按原分辨率绘制。
-  function drawMaterial(c, rect, r, options, theme, items) {
+  function drawMaterial(c, rect, r, options, theme) {
     if (!theme.bg) return;
     if (!options.material) {
       var scale = Math.min(1, ("filter" in c ? 2048 : 1024) / rect.w, 1024 / rect.h);
@@ -543,11 +476,7 @@
       }
       var glass = theme.bg === "glass" || theme.bg === "follow";
       var paper = theme.bg === "kraft" || theme.bg === "parchment";
-      if (options.infoBlockFeather) {
-        drawInfoBlockFeathered(context, local, r * scale, settings, theme, {
-          isTranslucent: glass, isTexture: paper, blur: settings.infoBlockBlurPx
-        }, items);
-      } else if (glass) {
+      if (glass) {
         drawInfoBlockGlass(context, local, settings, theme, theme.bg === "glass");
       } else if (paper) {
         drawInfoBlockTexture(context, local, settings, theme.bg);
@@ -555,25 +484,31 @@
         context.fillStyle = theme.bg;
         context.fillRect(0, 0, layer.width, layer.height);
       }
+      if (options.infoBlockFeather) {
+        context.globalCompositeOperation = "destination-in";
+        context.drawImage(getFeatherMask(layer.width, layer.height, r * scale), 0, 0);
+      }
       options.material = layer;
     }
     c.save();
-    traceInfoBlockPath(c, rect, r);
-    c.clip();
+    if (!options.infoBlockFeather) {
+      traceInfoBlockPath(c, rect, r);
+      c.clip();
+    }
     c.drawImage(options.material, rect.x, rect.y, rect.w, rect.h);
     c.restore();
   }
 
-  function writeValue(c, text, x, y, width, size, weight, theme) {
+  function writeValue(c, text, x, y, width, size, options, theme) {
     if (!text || width <= 0) return;
     c.fillStyle = theme.ink;
     c.textBaseline = "middle";
     c.textAlign = "left";
-    c.font = weight + " " + size + "px \"Matisse Pro\", serif";
+    c.font = fontStyle(options.infoBlockValueFont, options.infoBlockFontWeight, size);
     var measured = c.measureText(text).width;
     if (measured > width) {
       size *= Math.max(0.64, width / measured);
-      c.font = weight + " " + size + "px \"Matisse Pro\", serif";
+      c.font = fontStyle(options.infoBlockValueFont, options.infoBlockFontWeight, size);
       if (c.measureText(text).width > width) {
         var chars = Array.from(text);
         while (chars.length && c.measureText(chars.join("") + "…").width > width) chars.pop();
@@ -581,6 +516,16 @@
       }
     }
     c.fillText(text, x, y, width);
+  }
+
+  function writeLabel(c, def, x, y, width, size, options) {
+    var family = labelFamily(options);
+    var weight = family === "sans" ? 600 : options.infoBlockFontWeight;
+    size *= def.labelScale;
+    c.font = fontStyle(family, weight, size);
+    var measured = c.measureText(def.label).width;
+    if (measured > width) c.font = fontStyle(family, weight, size * width / measured);
+    c.fillText(def.label, x, y, width);
   }
 
   function drawArchive(c, fields, defs, total, options, theme, count) {
@@ -600,7 +545,7 @@
     c.fillStyle = theme.accent;
     c.fillRect(x, top + h * 0.072, h * 0.034, h * 0.156);
     c.fillStyle = theme.ink;
-    c.font = options.infoBlockFontWeight + " " + h * 0.171 + "px \"Matisse Pro\", serif";
+    c.font = fontStyle("matisse", options.infoBlockFontWeight, h * 0.171);
     c.fillText("Film Index", x + h * 0.089, top + h * 0.158);
     c.textAlign = "right";
     c.fillStyle = theme.muted;
@@ -611,13 +556,11 @@
     c.fillStyle = theme.border;
     c.fillRect(x, top + h * 0.315, w, stroke);
     var gap = h * 0.11;
-    defs.forEach(function (def, i) {
-      var width = (w - gap * 3) * def.weight / total;
+    defs.forEach(function (def) {
+      var width = (w - gap * (defs.length - 1)) * def.weight / total;
       c.fillStyle = theme.ink;
-      c.font = "600 " + h * 0.101 + "px Arial, sans-serif";
-      c.fillText(def.label, x, top + h * 0.487, width);
-      writeValue(c, options.infoBlockValues[i], x, top + h * 0.72, width,
-        h * 0.143, options.infoBlockFontWeight, theme);
+      writeLabel(c, def, x, top + h * 0.487, width, h * 0.101, options);
+      writeValue(c, def.value, x, top + h * 0.72, width, h * 0.143 * def.valueScale, options, theme);
       c.fillStyle = theme.border;
       c.fillRect(x, top + h * 0.9, width, stroke);
       c.fillStyle = theme.strongBorder;
@@ -683,27 +626,19 @@
         }
       : inner;
 
-    var useWeights = Array.isArray(options.infoBlockWeights) && options.infoBlockWeights.length === 4
-      ? options.infoBlockWeights.map(function (weight) { return clamp(Number(weight) || 1, 0.3, 2.5); })
-      : INFO_BLOCK_DEFAULT_WEIGHTS;
-    var defs = [
-      { label: "FILM", weight: useWeights[0] },
-      { label: "DATE", weight: useWeights[1] },
-      { label: "CAMERA / LENS", weight: useWeights[2] },
-      { label: "REMARKS", weight: useWeights[3] }
-    ];
+    var defs = options.infoBlockColumns;
     var isLines = theme.template === "lines";
     var boxGap = isLines ? 0 : Math.round(fields.h * 0.09);
-    var usableW = fields.w - boxGap * (defs.length - 1);
+    var usableW = fields.w - boxGap * Math.max(0, defs.length - 1);
     var totalWeight = defs.reduce(function (sum, def) { return sum + def.weight; }, 0);
     var boxRLimit = Math.min.apply(null, [fields.h / 2].concat(defs.map(function (def) {
       return ((usableW * def.weight) / totalWeight) / 2;
     })));
-    var boxR = radiusT > 0
+    var boxR = radiusT > 0 && defs.length
       ? Math.min(Math.round(Math.min(fields.h, usableW / defs.length) * 0.2 * radiusT), Math.floor(boxRLimit))
       : 0;
     var r = theme.template === "archive" ? rect.h * (0.035 + 0.2 * radiusT) : Math.max(rBase, boxR);
-    drawMaterial(c, rect, r, options, theme, items);
+    drawMaterial(c, rect, r, options, theme);
 
     // 半透明材质边缘：1px 半透明白色高光描边（羽化时取消硬描边）
     if (isTranslucent && !featherOn) {
@@ -741,24 +676,10 @@
     }
     var lineWidth = Math.max(1, options.frameW * 0.005);
     var inset = Math.round(fields.h * 0.07);
-    // 字号以 135 观感为基准，窄画幅再按字段框宽度二次收缩
-    var fontSize = Math.round(fields.h * 0.15);
-    var labelFont = function (size) { return options.infoBlockFontWeight + " " + size + "px \"Matisse Pro\", serif"; };
-    c.font = labelFont(fontSize);
-    for (var i = 0; i < defs.length; i += 1) {
-      var colW = (usableW * defs[i].weight) / totalWeight;
-      var labelW = c.measureText(defs[i].label).width;
-      var maxLabelW = colW - inset * 1.1;
-      if (labelW > maxLabelW && labelW > 0) {
-        fontSize = Math.max(8, Math.floor(fontSize * (maxLabelW / labelW)));
-        c.font = labelFont(fontSize);
-      }
-    }
-    var labelY = fields.y + inset + fontSize / 2;
+    var fontSize = fields.h * 0.15;
 
     c.save();
     c.lineWidth = lineWidth;
-    c.font = labelFont(fontSize);
     c.textBaseline = "middle";
     c.textAlign = "left";
 
@@ -800,10 +721,10 @@
       }
       c.fillStyle = accent ? theme.accent : theme.muted;
       var insetX = Math.min(inset, width * 0.1);
-      c.font = labelFont(fontSize);
-      c.fillText(def.label, colX + insetX, labelY, width - insetX * 2);
-      writeValue(c, options.infoBlockValues[index], colX + insetX, fields.y + fields.h * 0.6,
-        width - insetX * 2, fields.h * 0.15, options.infoBlockFontWeight, theme);
+      var labelY = fields.y + inset + fontSize * def.labelScale / 2;
+      writeLabel(c, def, colX + insetX, labelY, width - insetX * 2, fontSize, options);
+      writeValue(c, def.value, colX + insetX, fields.y + fields.h * 0.6,
+        width - insetX * 2, fontSize * def.valueScale, options, theme);
       colX += width + boxGap;
     });
     c.restore();
@@ -880,17 +801,38 @@
     if (isPreview) {
       el.sampleRect = rect;
       syncSample();
+      ensureInfoBlockFonts(options);
     }
-    // 字体按需加载：首个渲染用回退字体，加载完成后补渲染一次
-    ensureInfoBlockFont(options.infoBlockFontWeight).then(function (loaded) {
-      if (loaded && loadedFontWeight !== String(options.infoBlockFontWeight)) {
-        loadedFontWeight = String(options.infoBlockFontWeight);
-        scheduleRender();
-      }
-    });
   }
 
   /* ===== 7. UI 注入 ===== */
+
+  var FONT_CHOICES = [
+    '<option value="matisse">Matisse Pro</option>',
+    '<option value="harmony">HarmonyOS Sans</option>',
+    '<option value="oppo">OPPO Sans 4.0</option>'
+  ].join("");
+
+  function columnHtml(field) {
+    var id = "info" + field.key;
+    return '<div class="info-column">' +
+      '<label class="checkbox-row"><input type="checkbox" id="' + id + 'Visible" aria-label="显示' + field.name + '" checked />' +
+      '<span>' + field.name + '</span></label>' +
+      '<label class="field"><input type="text" id="' + id + '" aria-label="' + field.name +
+      '内容" maxlength="' + field.limit + '" /></label></div>';
+  }
+
+  function columnSizeHtml(field) {
+    function slider(key, name) {
+      var id = "info" + field.key + key + "Size";
+      return '<label class="field"><span class="field-label-row">' + name +
+        '<output for="' + id + '">100%</output></span>' +
+        '<input type="range" id="' + id + '" aria-label="' + field.name + name +
+        '字号" min="60" max="150" step="5" value="100" /></label>';
+    }
+    return '<div class="info-column-size" role="group" aria-label="' + field.name + '字号">' +
+      '<strong>' + field.name + '</strong>' + slider("Label", "栏名") + slider("Value", "内容") + '</div>';
+  }
 
   var UI_HTML = [
     '<summary><span class="step-no" aria-hidden="true">05</span><span class="step-title">信息栏设置</span><span id="stepChipInfo" class="chip"></span></summary>',
@@ -911,13 +853,28 @@
     '      <option value="noir">暗房夜色</option>',
     '    </select>',
     '  </label>',
-    '  <div class="info-block-values">',
-    '    <label class="field"><span>胶卷</span><input id="infoFilm" type="text" maxlength="60" /></label>',
-    '    <label class="field"><span>日期</span><input id="infoDate" type="text" maxlength="40" /></label>',
-    '    <label class="field"><span>相机 / 镜头</span><input id="infoCamera" type="text" maxlength="90" /></label>',
-    '    <label class="field"><span>备注</span><input id="infoRemarks" type="text" maxlength="90" /></label>',
-    '  </div>',
+    '  <div class="info-block-values">' + FIELDS.map(columnHtml).join("") + '</div>',
     '  <button type="button" class="text-button" id="infoBlockProportionButton">调整字段占比</button>',
+    '  <details class="stock-advanced info-typography">',
+    '    <summary>分栏字体与字号</summary>',
+    '    <div class="info-type-controls">',
+    '      <label class="field"><span>分栏字体</span><select id="infoBlockLabelFont">',
+    '        <option value="auto">跟随模板</option>' + FONT_CHOICES,
+    '      </select></label>',
+    '      <label class="field"><span>内容字体</span><select id="infoBlockValueFont">' + FONT_CHOICES + '</select></label>',
+    '      <label class="field"><span>信息栏字重</span><select id="infoBlockFont">',
+    '        <option value="300">300 · 细</option>',
+    '        <option value="500">500 · 中等</option>',
+    '        <option value="600" selected>600 · 半粗</option>',
+    '        <option value="700">700 · 粗</option>',
+    '        <option value="800">800 · 特粗</option>',
+    '        <option value="900">900 · 超粗</option>',
+    '      </select></label>',
+    '      <small class="field-hint info-font-credits">内置 <a href="fonts/HarmonyOS-Sans-LICENSE.txt" target="_blank" rel="noopener">HarmonyOS Sans</a>、<span><a href="fonts/OPPO-Sans-LICENSE.txt" target="_blank" rel="noopener">OPPO Sans 4.0</a>（最高 700）</span></small>',
+    FIELDS.map(columnSizeHtml).join(""),
+    '      <button class="text-button" id="infoBlockResetSizes" type="button">恢复默认字号</button>',
+    '    </div>',
+    '  </details>',
     '  <label class="field">',
     '    <span>底色与材质</span>',
     '    <select id="infoBlockBg">',
@@ -929,17 +886,6 @@
     '      <option value="kraft">做旧牛皮纸</option>',
     '      <option value="parchment">做旧羊皮纸</option>',
     '      <option value="none">透明</option>',
-    '    </select>',
-    '  </label>',
-    '  <label class="field">',
-    '    <span>信息字体</span>',
-    '    <select id="infoBlockFont">',
-    '      <option value="300">MatissePro L（细）</option>',
-    '      <option value="500">MatissePro M（中等）</option>',
-    '      <option value="600" selected>MatissePro DB（半粗）</option>',
-    '      <option value="700">MatissePro B（粗）</option>',
-    '      <option value="800">MatissePro EB（特粗）</option>',
-    '      <option value="900">MatissePro UB（超粗）</option>',
     '    </select>',
     '  </label>',
     '  <div class="info-block-range-list" id="infoBlockRangeList">',
@@ -989,28 +935,17 @@
     '    <div class="frame-export-header">',
     '      <div>',
     '        <h3 id="infoBlockProportionTitle">调整字段占比</h3>',
-    '        <p>拖动滑块微调各字段宽度，预览与索引图实时更新</p>',
     '      </div>',
     '      <button type="button" class="frame-export-close" id="infoBlockProportionClose" aria-label="关闭">×</button>',
     '    </div>',
     '    <div class="frame-export-body">',
     '      <div class="proportion-preview" id="infoBlockProportionPreview" aria-hidden="true"></div>',
-    '      <label class="field">',
-    '        <span class="field-label-row">FILM <output id="propFilmValue">0.85</output></span>',
-    '        <input id="propFilm" type="range" min="0.3" max="2.5" step="0.05" value="0.85" />',
-    '      </label>',
-    '      <label class="field">',
-    '        <span class="field-label-row">DATE <output id="propDateValue">1.00</output></span>',
-    '        <input id="propDate" type="range" min="0.3" max="2.5" step="0.05" value="1" />',
-    '      </label>',
-    '      <label class="field">',
-    '        <span class="field-label-row">CAMERA / LENS <output id="propCameraValue">1.45</output></span>',
-    '        <input id="propCamera" type="range" min="0.3" max="2.5" step="0.05" value="1.45" />',
-    '      </label>',
-    '      <label class="field">',
-    '        <span class="field-label-row">REMARKS <output id="propRemarksValue">1.10</output></span>',
-    '        <input id="propRemarks" type="range" min="0.3" max="2.5" step="0.05" value="1.1" />',
-    '      </label>',
+    FIELDS.map(function (field) {
+      var id = "prop" + field.key;
+      return '<label class="field"><span class="field-label-row">' + field.label +
+        ' <output for="' + id + '" id="' + id + 'Value"></output></span>' +
+        '<input type="range" id="' + id + '" min="0.3" max="2.5" step="0.05" /></label>';
+    }).join(""),
     '    </div>',
     '    <div class="frame-export-footer">',
     '      <button type="button" class="text-button" id="infoBlockProportionReset">恢复默认</button>',
@@ -1070,6 +1005,9 @@
     el.template = document.getElementById("infoBlockTemplate");
     el.bg = document.getElementById("infoBlockBg");
     el.font = document.getElementById("infoBlockFont");
+    el.labelFont = document.getElementById("infoBlockLabelFont");
+    el.valueFont = document.getElementById("infoBlockValueFont");
+    el.resetSizes = document.getElementById("infoBlockResetSizes");
     el.opacity = document.getElementById("infoBlockOpacity");
     el.blur = document.getElementById("infoBlockBlur");
     el.radius = document.getElementById("infoBlockRadius");
@@ -1079,7 +1017,22 @@
     el.panel = document.getElementById("stepInfo");
     el.sample = document.getElementById("infoBlockSample");
     el.chip = document.getElementById("stepChipInfo");
-    el.values = Array.from(el.fields.querySelectorAll(".info-block-values input"));
+    el.columns = FIELDS.map(function (field, index) {
+      var id = "info" + field.key;
+      return {
+        field: field,
+        index: index,
+        input: document.getElementById(id),
+        visible: document.getElementById(id + "Visible"),
+        labelSize: document.getElementById(id + "LabelSize"),
+        valueSize: document.getElementById(id + "ValueSize"),
+        proportion: document.getElementById("prop" + field.key),
+        proportionValue: document.getElementById("prop" + field.key + "Value")
+      };
+    });
+    el.columnSettings = Array.from(el.fields.querySelectorAll(
+      ".info-column input[type=checkbox], .info-type-controls select, .info-type-controls input"
+    ));
     el.feather = document.getElementById("infoBlockFeather");
     el.side = document.getElementById("infoBlockCanisterSide");
     el.imageInput = document.getElementById("infoBlockImageInput");
@@ -1106,14 +1059,59 @@
     if (el.opacityValue && el.opacity) el.opacityValue.textContent = el.opacity.value + "%";
     if (el.blurValue && el.blur) el.blurValue.textContent = el.blur.value + "px";
     if (el.radiusValue && el.radius) el.radiusValue.textContent = el.radius.value + "%";
+    el.columns.forEach(function (col) {
+      [col.labelSize, col.valueSize].forEach(function (slider) {
+        var value = slider.value + "%";
+        slider.setAttribute("aria-valuetext", value);
+        slider.parentElement.querySelector("output").textContent = value;
+      });
+    });
+  }
+
+  // 仅记录版式，不保存用户填写的单卷文字。
+  function saveColumnSettings() {
+    var data = {};
+    el.columnSettings.forEach(function (input) {
+      data[input.id] = input.type === "checkbox" ? input.checked : input.value;
+    });
+    try { localStorage.setItem(STORE_COLUMNS, JSON.stringify(data)); } catch (error) { /* 仅本次生效 */ }
+  }
+
+  function restoreColumnSettings() {
+    var data;
+    try { data = JSON.parse(localStorage.getItem(STORE_COLUMNS)); } catch (error) { return; }
+    if (!data) return;
+    el.columnSettings.forEach(function (input) {
+      var value = data[input.id];
+      if (input.type === "checkbox") input.checked = value !== false;
+      else if (input.type === "range" && Number.isFinite(parseFloat(value))) input.value = value;
+      else if (input.options && Array.from(input.options).some(function (o) { return o.value === value; })) {
+        input.value = value;
+      }
+    });
   }
 
   /* ===== 8. 侧栏预览 ===== */
 
   function syncInfoPanel() {
     el.fields.hidden = !el.enabled.checked;
-    el.chip.textContent = el.enabled.checked ? el.template.selectedOptions[0]?.textContent || "经典胶片" : "已关闭";
-    el.chip.classList.toggle("is-live", el.enabled.checked);
+    var count = 0;
+    el.columns.forEach(function (col) {
+      var visible = col.visible.checked;
+      if (visible) count++;
+      col.input.disabled = !visible;
+      col.labelSize.closest(".info-column-size").hidden = !visible;
+      col.proportion.closest(".field").hidden = !visible;
+    });
+    el.proportionButton.hidden = count < 2;
+    el.resetSizes.hidden = !count;
+    var live = el.enabled.checked && Boolean(count || canisterImage);
+    el.chip.textContent = !el.enabled.checked ? "已关闭" : !live ? "未选分栏" : el.template.selectedOptions[0]?.textContent;
+    el.chip.classList.toggle("is-live", live);
+    if (!live) {
+      el.sampleRect = null;
+      el.sample.hidden = true;
+    }
     updateRangeOutputs();
   }
 
@@ -1136,48 +1134,35 @@
 
   /* ===== 9. 字段占比弹窗 ===== */
 
-  var PROP_FIELDS = [
-    { key: "propFilm", output: "propFilmValue", index: 0 },
-    { key: "propDate", output: "propDateValue", index: 1 },
-    { key: "propCamera", output: "propCameraValue", index: 2 },
-    { key: "propRemarks", output: "propRemarksValue", index: 3 }
-  ];
-  var PROP_LABELS = ["FILM", "DATE", "CAMERA/LENS", "REMARKS"];
-
   function syncProportionPreview() {
     if (!el.proportionPreview) return;
-    var total = weights.reduce(function (sum, weight) { return sum + weight; }, 0);
+    var columns = visibleColumns();
+    var total = columns.reduce(function (sum, col) { return sum + col.weight; }, 0);
     el.proportionPreview.innerHTML = "";
-    weights.forEach(function (weight, index) {
+    columns.forEach(function (col) {
       var seg = document.createElement("div");
       seg.className = "proportion-seg";
-      seg.style.width = ((weight / total) * 100).toFixed(2) + "%";
+      seg.style.width = ((col.weight / total) * 100).toFixed(2) + "%";
       var span = document.createElement("span");
-      span.textContent = PROP_LABELS[index];
+      span.textContent = col.label;
       seg.appendChild(span);
       el.proportionPreview.appendChild(seg);
     });
   }
 
   function syncProportionControls() {
-    PROP_FIELDS.forEach(function (field) {
-      var input = document.getElementById(field.key);
-      var output = document.getElementById(field.output);
-      if (!input || !output) return;
-      input.value = String(weights[field.index]);
-      output.textContent = weights[field.index].toFixed(2);
+    el.columns.forEach(function (col) {
+      col.proportion.value = String(weights[col.index]);
+      col.proportionValue.textContent = weights[col.index].toFixed(2);
     });
     syncProportionPreview();
   }
 
   function bindProportion() {
-    PROP_FIELDS.forEach(function (field) {
-      var input = document.getElementById(field.key);
-      var output = document.getElementById(field.output);
-      if (!input || !output) return;
-      input.addEventListener("input", function () {
-        weights[field.index] = clamp(Number(input.value) || 1, 0.3, 2.5);
-        output.textContent = weights[field.index].toFixed(2);
+    el.columns.forEach(function (col) {
+      col.proportion.addEventListener("input", function () {
+        weights[col.index] = clamp(col.proportion.value, 0.3, 2.5);
+        col.proportionValue.textContent = weights[col.index].toFixed(2);
         saveWeights();
         syncProportionPreview();
         scheduleRender();
@@ -1205,7 +1190,9 @@
     var reset = document.getElementById("infoBlockProportionReset");
     if (reset) {
       reset.addEventListener("click", function () {
-        weights = INFO_BLOCK_DEFAULT_WEIGHTS.slice();
+        el.columns.forEach(function (col) {
+          if (col.visible.checked) weights[col.index] = INFO_BLOCK_DEFAULT_WEIGHTS[col.index];
+        });
         saveWeights();
         syncProportionControls();
         scheduleRender();
@@ -1404,6 +1391,7 @@
       try { canisterImage.close(); } catch (error) { /* 忽略 */ }
     }
     canisterImage = bitmap || null;
+    syncInfoPanel();
     if (el.imageClear) el.imageClear.hidden = !canisterImage;
     snapReminded = false;
     rangeReminded = false;
@@ -1454,10 +1442,21 @@
       }
       scheduleRender();
     });
-    function update() {
-      syncInfoPanel();
+    function update(event) {
+      if (event.target.type === "checkbox" || event.target === el.template) syncInfoPanel();
+      if (event.target.type === "range") updateRangeOutputs();
+      if (event.type === "change" && el.columnSettings.includes(event.target)) saveColumnSettings();
       scheduleRender();
     }
+    el.resetSizes.addEventListener("click", function () {
+      el.columns.forEach(function (col) {
+        if (!col.visible.checked) return;
+        col.labelSize.value = col.valueSize.value = "100";
+      });
+      updateRangeOutputs();
+      saveColumnSettings();
+      scheduleRender();
+    });
     el.fields.addEventListener("input", update);
     el.fields.addEventListener("change", update);
     el.panel.addEventListener("toggle", syncSample);
@@ -1490,7 +1489,7 @@
       if (!options.showInfoBlock) return;
       var kind = options.infoBlockBg;
       if (INFO_BLOCK_TEXTURE_FILES[kind]) ensureInfoBlockTexture(kind);
-      return Promise.all([ensureInfoBlockFont(options.infoBlockFontWeight), textureRequests[kind]]);
+      return Promise.all(ensureInfoBlockFonts(options).concat(textureRequests[kind]));
     },
     /** 调试/自动化：读取预览画布上的暗盒几何（不影响渲染） */
     getDebug: function () {
@@ -1504,6 +1503,7 @@
         return;
       }
       cacheEl();
+      restoreColumnSettings();
       if (el.enabled) {
         el.enabled.checked = readStoredEnabled();
         if (el.fields) el.fields.hidden = !el.enabled.checked;
