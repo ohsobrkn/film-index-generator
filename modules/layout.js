@@ -6,7 +6,7 @@
  *   2. A4 页面多出来的纵向高度只由**元素间距**吸收：平摊到行与行之间、
  *      信息区块与首行之间（信息区块间距就是 rowGap，天然同步）；
  *      每处增量上限 0.5 × 帧宽（1.2.0 同款），单轮分配、不迭代累加；
- *   3. 120 内容过高时先收紧行距、上下留白，信息栏保持六列 135 的宽高比例。
+ *   3. 120 内容过高时先收紧行距，6×6 保留四边留白，信息栏保持六列 135 的宽高比例。
  *   4. 内容极少、上限用尽时剩余空间交由页面居中。
  *
  * 衔接钩子：H6 getExportRenderLayout → 返回 { columnsOverride, options, contentLayout, pageLayout, score }
@@ -55,24 +55,28 @@
     var overflow = content.canvasH - Math.floor(content.canvasW / ratio);
     if (!block || overflow <= 0) return content;
 
-    // 先借用上下留白，每端至少留一个行距。若仍超高，按最终页宽等比放大信息栏。
-    // 去掉信息栏后，胶片区域高度固定，直接解出 A4 所需的缩放比，避免反复试排。
-    var trim = Math.min(options.sheetPad - options.rowGap, Math.ceil(overflow / 2));
-    var bodyH = content.canvasH - 2 * trim - block.h;
-    var scale = Math.max(1, bodyH / (content.canvasW / ratio - block.h));
+    // 6×6 的上下页边距和信息栏一起随页宽缩放，胶片和行距保持原高。
+    // 其他画幅沿用紧凑排版，每端至少留一个行距。
+    var square = options.ratio === 1;
+    var trim = square ? 0 : Math.min(options.sheetPad - options.rowGap, Math.ceil(overflow / 2));
+    var scalableH = block.h + (square ? 2 * options.sheetPad : 0);
+    var fixedH = content.canvasH - 2 * trim - scalableH;
+    var scale = Math.max(1, fixedH / (content.canvasW / ratio - scalableH));
+    var padDelta = square ? Math.round(options.sheetPad * (scale - 1)) : -trim;
     var height = Math.round(block.h * scale);
-    var pageW = pageSize(content.canvasW, bodyH + height, ratio).canvasW;
-    var width = Math.round(block.w * pageW / content.canvasW);
     var growth = height - block.h;
+    var canvasH = content.canvasH + growth + 2 * padDelta;
+    var pageW = pageSize(content.canvasW, canvasH, ratio).canvasW;
+    var width = Math.round(block.w * pageW / content.canvasW);
     // 仅向两端延伸片基，保留照片和边字的间距。每端超过页宽的 3% 时交给选列逻辑。
     var extra = (width - block.w) / 2;
     var extension = extra <= content.canvasW * 0.03 + 1 ? extra : 0;
     return Object.assign({}, content, {
       canvasW: content.canvasW + 2 * extension,
-      canvasH: bodyH + height,
+      canvasH: canvasH,
       stripW: content.stripW + 2 * extension,
       outerMargin: content.outerMargin + extension,
-      contentY: content.contentY + growth - trim,
+      contentY: content.contentY + growth + padDelta,
       infoBlockRect: {
         x: block.x + extension - extra,
         y: block.y - growth,

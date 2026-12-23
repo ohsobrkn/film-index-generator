@@ -47,7 +47,7 @@ function mediumRoll(showInfoBlock, format = "66") {
       const stripW = columns * frameW + (columns - 1) * Math.round(frameH * 0.085) + 2 * Math.round(frameH * 0.05);
       const spacingUnit = stripW / 6.37;
       return {
-        is120: true, columns, showInfoBlock, frameW, stripW,
+        is120: true, ratio: square ? 1 : 1.5, columns, showInfoBlock, frameW, stripW,
         sheetPad: Math.round(spacingUnit * 0.18), rowGap: Math.round(spacingUnit * 0.14),
       };
     },
@@ -89,6 +89,24 @@ for (const [format, count, columns, stripH] of [["66", 12, 3, 448], ["69", 8, 2,
     }
   });
 }
+
+test("6x6 portrait A4 keeps the full page margins on four-row rolls", () => {
+  for (const count of [10, 11, 12]) {
+    for (const scale of [1, 2, 3, 16]) {
+      const { options, pageLayout: page } = getExportRenderLayout(count, scale, "a4-portrait", mediumRoll(true));
+      const block = page.infoBlockRect;
+      const top = page.contentY + block.y;
+      const bottom = page.canvasH - (page.contentY + options.sheetPad + 4 * page.stripH + 3 * options.rowGap);
+      const left = page.contentX + block.x;
+      const right = page.canvasW - left - block.w;
+      assert.equal(options.columns, 3);
+      assert.equal(page.rows.length, 4);
+      assert.ok(Math.abs(page.canvasW - page.canvasH / Math.SQRT2) < 1);
+      assert.ok(top >= options.sheetPad && bottom >= options.sheetPad, `margins ${top}/${bottom}, expected at least ${options.sheetPad}`);
+      assert.ok(Math.max(left, right, top, bottom) - Math.min(left, right, top, bottom) <= 1);
+    }
+  }
+});
 
 test("120 A4 without a header leaves room between rows and adds columns only for a wide page", () => {
   const portrait = getExportRenderLayout(12, 1, "a4-portrait", mediumRoll(false));
