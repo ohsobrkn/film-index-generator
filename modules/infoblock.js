@@ -1035,7 +1035,7 @@
       };
     });
     el.columnSettings = Array.from(el.fields.querySelectorAll(
-      ".info-column input[type=checkbox], .info-type-controls select, .info-type-controls input"
+      ".info-column input[type=checkbox], .info-type-controls select, .info-type-controls input, #infoBlockRadius"
     ));
     el.feather = document.getElementById("infoBlockFeather");
     el.side = document.getElementById("infoBlockCanisterSide");

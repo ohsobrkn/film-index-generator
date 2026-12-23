@@ -47,8 +47,14 @@
 
   function apply(data) {
     if (!data || typeof data !== "object") return 0;
-    // 老预设只有片头片尾总开关，且四栏始终可见、字号固定。
-    if ("showLeader" in data && !("leaderOnly" in data)) data = Object.assign({ leaderOnly: false }, data);
+    // 旧版方向是下拉框；没有方向的预设沿用原来的左片头。
+    if ("showLeader" in data || "leaderDirection" in data) {
+      data = Object.assign({ leaderOnly: false }, data);
+      if (!("radio:leaderDirection" in data)) {
+        data["radio:leaderDirection"] = data.leaderDirection === "right" ? "right" : "left";
+      }
+      delete data.leaderDirection;
+    }
     if ("infoBlockTemplate" in data && !("infoBlockLabelFont" in data)) {
       data = Object.assign({ infoBlockLabelFont: "auto", infoBlockValueFont: "matisse" }, data);
       document.querySelectorAll(".info-column input[type=checkbox], .info-column-size input").forEach(function (input) {

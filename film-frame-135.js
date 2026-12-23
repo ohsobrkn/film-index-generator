@@ -289,9 +289,12 @@
     // 与下一行首号重复
     const slotSpan = rowInfo.trimmed ? rowInfo.count : rowInfo.capacity;
     const contentEndX = startX + slotSpan * (options.slotW + options.slotGap) - options.slotGap;
+    const rtl = options.leaderDirection === "right";
     const marks = [];
     for (let markX = startX, index = firstIndex; markX < Math.min(x + stripW, contentEndX); markX += markPitch, index += 1) {
-      marks.push({ x: markX, index });
+      // 只交换格位。末格不足一整帧时，保留左侧的主帧号，避免压到相邻边字。
+      const width = rtl ? Math.min(options.edgeMarkW, contentEndX - markX) : options.edgeMarkW;
+      marks.push({ x: rtl ? 2 * x + stripW - markX - width : markX, width, index });
     }
     return marks;
   }
@@ -322,7 +325,7 @@
     setEdgeInk(ctx, options);
     marks.forEach((mark, index) => {
       const label = index % 2 === 0 ? options.stock.edgeText : preset;
-      ctx.fillText(label, mark.x, baseline, options.edgeMarkW * 0.94);
+      ctx.fillText(label, mark.x, baseline, mark.width * 0.94);
     });
     ctx.restore();
   }
@@ -341,11 +344,11 @@
     marks.forEach((mark) => {
       const frameNumber = mark.index + 1;
       ctx.fillText(`${frameNumber}`, mark.x + Math.round(options.edgeMarkW * 0.03), baseline);
-      if (options.stock.frameNumberStyle === "N/NA") {
+      if (options.stock.frameNumberStyle === "N/NA" && mark.width >= options.edgeMarkW * 0.75) {
         drawFrameNumberWithSuffix(ctx, frameNumber, mark.x + Math.round(options.edgeMarkW * 0.52), baseline, options);
       }
       ctx.fillRect(
-        mark.x + options.edgeMarkW - Math.round(fontSize * 0.45),
+        mark.x + mark.width - Math.round(fontSize * 0.45),
         baseline - Math.round(fontSize * 0.16),
         Math.round(fontSize * 0.32),
         Math.round(fontSize * 0.32),

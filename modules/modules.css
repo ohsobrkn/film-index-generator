@@ -108,8 +108,15 @@ html[data-theme] .theme-toggle svg.is-current { display: block !important; }
 #ext-preset-row :is(input, select) { min-width: 0; }
 #ext-preset-row button { padding-inline: 9px; }
 
-#leaderOnlyField {
+#leaderOnlyField,
+#leaderDirectionField {
   margin-inline-start: 24px;
+}
+
+#leaderDirectionField {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
 }
 
 .info-block-values,

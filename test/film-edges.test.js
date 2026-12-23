@@ -20,6 +20,52 @@ for (const file of ["film-edge-art", "film-edges"]) {
 const edges = sandbox.window.FilmEdges;
 const phoenix = edges.stocks.find(s => s.id === "sim-phoenix-ii");
 
+test("right leader moves the simulated cells and their clip without reflecting glyphs", () => {
+  const options = {
+    stock: phoenix, slotW: 360, slotGap: 20, stripPadX: 10, leaderAdvance: 380,
+    edgeMarkW: 360, edgeMarkGap: 20,
+  };
+  function positions(direction, count, half = false) {
+    const clips = [], cells = [];
+    let depth = 0;
+    const ctx = {
+      save() { depth++; }, restore() { depth--; }, beginPath() {}, clip() {}, fill() {},
+      rect(x, y, w) { if (depth === 1) clips.push([x, w]); },
+      translate(x, y) { if (depth === 2 && y === 50) cells.push(x); },
+      scale(x, y) { assert.ok(x > 0 && y > 0); },
+    };
+    const row = { start: 0, leader: true, trimmed: true, count };
+    const opts = { ...options, leaderDirection: direction };
+    if (half) Object.assign(opts, { slotW: 180, slotGap: 10 });
+    const stripW = opts.stripPadX * 2 + opts.leaderAdvance + count * (opts.slotW + opts.slotGap) - opts.slotGap;
+    edges.draw(ctx, 30, 50, stripW, 350, row, opts);
+    assert.equal(depth, 0);
+    return { clips, cells };
+  }
+  assert.deepEqual(positions("left", 2), { clips: [[410, 760]], cells: [410, 790] });
+  assert.deepEqual(positions("right", 2), { clips: [[30, 760]], cells: [410, 30] });
+  assert.deepEqual(positions("right", 3, true), { clips: [[35, 575]], cells: [230, 35] });
+});
+
+test("ordinary frame numbers follow right-to-left frames and stay clear of the tongue", () => {
+  for (const file of ["film-frame-shared", "film-frame-135"]) {
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, `../${file}.js`), "utf8"), sandbox);
+  }
+  const numbers = [];
+  const ctx = {
+    save() {}, restore() {}, fillRect() {},
+    fillText(text, x) { numbers.push([text, x]); },
+  };
+  const options = {
+    stock: { edgeText: "FILM", edgeInk: {} }, textH: 20, slotW: 360, slotGap: 20,
+    stripPadX: 10, edgeMarkW: 360, edgeMarkGap: 20, leaderAdvance: 380, leaderDirection: "right",
+  };
+  const draw = sandbox.window.FilmFrame135.drawEdgeTextBottom;
+  draw(ctx, 30, 0, 1140, { leader: true, start: 0, capacity: 2 }, options);
+  draw(ctx, 790, 0, 380, { start: 2, capacity: 3, trimmed: true, count: 1 }, options);
+  assert.deepEqual(numbers, [["1", 431], ["2", 51], ["3", 811]]);
+});
+
 test("simulations have unique IDs and leave ordinary and unsupported medium-format stocks alone", () => {
   assert.equal(new Set(edges.stocks.map(s => s.id)).size, 25);
   assert.equal(edges.enabled({ stock: {} }), false);

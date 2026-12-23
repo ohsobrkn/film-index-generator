@@ -96,7 +96,7 @@ film-index-generator-1.3.0-modular/
 | A4 竖向真实底片（多页 / 合并 / 分页） | ✅ | ⏳ | `modules/layout.js` 骨架 |
 | 单张 A4 自适应 | ✅ | ⏳ | `modules/layout.js` 骨架 |
 | 零依赖 PDF 导出 | ✅ | ⏳ | `modules/layout.js` 骨架 |
-| 片头方向朝右（RTL 条带镜像） | ✅ | ⏳ | 1.3.0 无此选项 |
+| 片头方向（左右切换，照片与边字保持正向） | ✅ | ✅ | `app.js` + `film-frame-135.js` + `modules/film-edges.js` |
 | 帧号按照片位序号（跨行唯一） | ✅ | ⏳ | 1.3.0 用 `mark.index+1` |
 | 物理打印 / 齿孔三模式 / 条带投影开关 / 透明背景 | ❌ | ✅（1.3.0 原生） | `app.js` + `print-physical.js` |
 | 步骤式侧栏导航（01–06 + 状态徽标） | ❌ | ✅（1.3.0 原生） | `app.js` |

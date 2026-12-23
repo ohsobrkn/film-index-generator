@@ -467,19 +467,33 @@
     const advance = row.edgeMarkStartIndex ?? row.start * (options.slotW + options.slotGap) / pitch;
     const first = Math.floor(advance + 1e-6);
     const origin = start - (advance - first) * pitch;
+    const rtl = !options.is120 && options.leaderDirection === "right";
+    const axis = 2 * x + stripW;
     c.save();
     c.beginPath();
-    c.rect(start, y, end - start, stripH);
+    c.rect(rtl ? axis - end : start, y, end - start, stripH);
     c.clip();
     for (let i = 0; origin + i * pitch < end - 0.5; i++) {
       c.save();
-      c.translate(origin + i * pitch, y);
+      const cell = origin + i * pitch;
+      const last = cell + pitch >= end - 0.5;
+      if (rtl && (cell < start || cell + pitch > end)) {
+        // 半格或宽幅跨越边字周期：移动可见片段，保留原有字形和条码的读取方向。
+        const from = Math.max(cell, start);
+        const to = Math.min(cell + pitch, end);
+        c.beginPath();
+        c.rect(axis - to, y, to - from, stripH);
+        c.clip();
+        c.translate(axis - to - (from - cell), y);
+      } else {
+        c.translate(rtl ? axis - cell - pitch : cell, y);
+      }
       const scaleY = options.is120 ? options.textH / 210 : stripH / 3500;
       c.scale(pitch / 3800, scaleY);
       const rollIndex = first + i + 1;
       const frameNumber = stock.frameStart + rollIndex - 1;
       if (options.is120) medium(c, stock, frameNumber, stripH / scaleY - 3500);
-      else painters[stock.family](c, stock, frameNumber, i === 0);
+      else painters[stock.family](c, stock, frameNumber, rtl ? last : i === 0);
       c.restore();
     }
     c.restore();

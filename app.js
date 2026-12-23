@@ -37,6 +37,8 @@
   const showLeader = document.getElementById("showLeader");
   const leaderOnly = document.getElementById("leaderOnly");
   const leaderOnlyField = document.getElementById("leaderOnlyField");
+  const leaderDirectionField = document.getElementById("leaderDirectionField");
+  const leaderRight = leaderDirectionField.querySelector('input[value="right"]');
   const leaderHint = document.getElementById("leaderHint");
   const backgroundStyle = document.getElementById("backgroundStyle");
   const backgroundBlurField = document.getElementById("backgroundBlurField");
@@ -569,6 +571,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     imageInEdgeText,
     showLeader,
     leaderOnly,
+    leaderDirectionField,
     backgroundStyle,
     backgroundBlur,
     showStripShadow,
@@ -1892,19 +1895,13 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     const layout = computeLayout(state.items.length, options);
     const stripStride = layout.stripH + options.rowGap;
     const row = clamp(
-      Math.floor((point.y - options.sheetPad + options.rowGap / 2) / stripStride),
+      Math.floor((point.y - (layout.contentY || 0) - options.sheetPad + options.rowGap / 2) / stripStride),
       0,
       layout.rows.length - 1,
     );
     const rowInfo = layout.rows[row];
-    const rowX = getRowX(layout, row, options);
-    const frameStartX = rowX + options.stripPadX;
-    const contentStartX = getRowContentStartX(frameStartX, rowInfo, options);
-    const slot = clamp(
-      Math.round((point.x - contentStartX) / (options.slotW + options.slotGap)),
-      0,
-      rowInfo.count,
-    );
+    const { anchor, step } = getRowGeometry(layout, row, options);
+    const slot = clamp(Math.round((point.x - anchor) / step), 0, rowInfo.count);
     return clamp(rowInfo.start + slot, 0, state.items.length);
   }
 
@@ -2023,6 +2020,16 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
   function updateLeaderControls() {
     leaderOnlyField.hidden = showLeader.disabled || !showLeader.checked;
     leaderOnly.disabled = leaderOnlyField.hidden;
+    leaderDirectionField.hidden = leaderOnlyField.hidden;
+  }
+
+  function getLeaderOptions(is120) {
+    const enabled = showLeader.checked && !is120;
+    return {
+      showLeader: enabled,
+      leaderOnly: leaderOnly.checked,
+      leaderDirection: enabled && leaderRight.checked ? "right" : "left",
+    };
   }
 
   function updateFrameModeControls() {
@@ -2103,14 +2110,6 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
       return;
     }
     await rebuildAllItemSources(true);
-  }
-
-  function getRowContentStartX(frameStartX, rowInfo, options) {
-    return frameStartX + (rowInfo.leader ? options.leaderAdvance : 0);
-  }
-
-  function getSlotX(contentStartX, slot, options) {
-    return contentStartX + slot * (options.slotW + options.slotGap);
   }
 
   updateExportFormatControls();
@@ -3000,11 +2999,12 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
   function setSourceEditingLocked(locked) {
     for (const panel of document.querySelectorAll("#stepInfo, #ext-preset-row")) panel.inert = locked;
     frameAspect.disabled = locked;
-    wideSpecSelect.disabled = locked || !is135WideFormat();
+    // 画幅专属控件由外层字段控制显隐，解锁时不应把当前隐藏的选项永久禁用。
+    wideSpecSelect.disabled = locked;
     backgroundStyle.disabled = locked;
     backgroundBlur.disabled = locked || backgroundStyle.value !== "blur";
     halfFrameModeInputs.forEach((control) => {
-      control.disabled = locked || frameAspect.value !== "half";
+      control.disabled = locked;
     });
   }
 
@@ -3479,8 +3479,7 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
       /* 成像覆盖：135 全家族（全画幅 / 半格 / 宽幅）均可用，120 由渲染器限制 */
       imageInSprockets: !is120 && imageInSprockets.checked,
       imageInEdgeText: !is120 && imageInEdgeText.checked,
-      showLeader: showLeader.checked && !is120,
-      leaderOnly: leaderOnly.checked,
+      ...getLeaderOptions(is120),
       showStripShadow: showStripShadow.checked,
       backgroundMode: backgroundStyle.value,
       backgroundEnabled: backgroundStyle.value === "blur",
@@ -3556,7 +3555,7 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
       ? 2 * (slotW + slotGap)
       : anchorW + normalGap;
     const leaderCapacity = isCroppedHalfFrame
-      ? 10
+      ? Math.max(1, columns - 2)
       : isWide135
         ? Math.max(1, Math.floor((frameAreaW - leaderAdvance + slotGap) / (slotW + slotGap)))
         : Math.max(1, columns - 1);
@@ -3601,8 +3600,7 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
       /* 成像覆盖：135 全家族（全画幅 / 半格 / 宽幅）均可用，120 由渲染器限制 */
       imageInSprockets: !is120 && imageInSprockets.checked,
       imageInEdgeText: !is120 && imageInEdgeText.checked,
-      showLeader: showLeader.checked && !is120,
-      leaderOnly: leaderOnly.checked,
+      ...getLeaderOptions(is120),
       showStripShadow: showStripShadow.checked,
       backgroundMode: backgroundStyle.value,
       backgroundEnabled: backgroundStyle.value === "blur",
@@ -3642,7 +3640,10 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
       stripPadXMm = 3;
     }
 
-    const minimumColumns = isHalfFrame && !isCroppedHalfFrame ? 4 : 2;
+    // 半格片舌占两格，首行还需至少留一格给照片。
+    const minimumColumns = isCroppedHalfFrame && showLeader.checked
+      ? 3
+      : isHalfFrame && !isCroppedHalfFrame ? 4 : 2;
     let columns;
     if (isA4) {
       const orientation = preset.endsWith("-landscape") ? "landscape" : "portrait";
@@ -3883,7 +3884,7 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
     return { rows, stripW, stripH, canvasW, canvasH, outerMargin };
   }
 
-  function getRowX(layout, rowIndex, options) {
+  function getLeftRowX(layout, rowIndex, options) {
     const baseX = (layout.contentX || 0) + options.sheetPad + layout.outerMargin;
     if (!options.isWide135 || layout.rows.length < 2) return baseX;
 
@@ -3902,6 +3903,27 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
     const groupOffset = layout.canvasW / 2 - (left + right) / 2;
 
     return getOriginalRowX(rowIndex) + groupOffset;
+  }
+
+  // 短行也要沿整张索引的胶片区域对称。绘制和拖放共用同一端点及有符号帧距。
+  function getRowGeometry(layout, rowIndex, options) {
+    const row = layout.rows[rowIndex];
+    const stripW = options.isWide135 || row.trimmed
+      ? row.stripW + layout.outerMargin * 2
+      : layout.stripW;
+    const rtl = options.leaderDirection === "right";
+    const leftX = getLeftRowX(layout, rowIndex, options) - layout.outerMargin;
+    const stripX = rtl
+      ? 2 * ((layout.contentX || 0) + options.sheetPad) + layout.stripW - leftX - stripW
+      : leftX;
+    const inset = layout.outerMargin + options.stripPadX + (row.leader ? options.leaderAdvance : 0);
+    const anchor = rtl ? stripX + stripW - inset : stripX + inset;
+    const step = (rtl ? -1 : 1) * (options.slotW + options.slotGap);
+    return {
+      stripX, stripW, anchor, step,
+      slotX: (slot) => anchor + slot * step - (rtl ? options.slotW : 0),
+      dropX: (slot) => anchor + slot * step + (rtl ? 1 : -1) * options.slotGap / 2,
+    };
   }
 
   // 模糊只作用于背景。按模糊半径限制采样密度，所有瓦片共用同一张底图及坐标系。
@@ -3957,8 +3979,7 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
       const shadowPad = options.frameW * 0.08;
       if (y + layout.stripH + shadowPad < cullRect.y || y - shadowPad > cullRect.y + cullRect.height) return;
       const rowItems = items.slice(rowInfo.start, rowInfo.start + rowInfo.count);
-      const x = getRowX(layout, row, options);
-      drawFilmRow(rowItems, rowInfo, x, y, layout, row, options, buildHitData, cullRect);
+      drawFilmRow(rowItems, rowInfo, y, layout, row, options, buildHitData, cullRect);
     });
 
     if (buildHitData && state.dropIndex !== null) {
@@ -4034,13 +4055,22 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
     }
   }
 
-  function drawFilmRow(items, rowInfo, x, y, layout, rowIndex, options, isPreview, bounds) {
+  function drawFilmRow(items, rowInfo, y, layout, rowIndex, options, isPreview, bounds) {
     const stripH = layout.stripH;
-    const stripX = x - layout.outerMargin;
-    // 宽幅每行在最后一帧后结束；其他格式保留原有末行截断规则
-    const stripW = options.isWide135 || rowInfo.trimmed
-      ? rowInfo.stripW + layout.outerMargin * 2
-      : layout.stripW;
+    const { stripX, stripW, slotX } = getRowGeometry(layout, rowIndex, options);
+    const x = stripX + layout.outerMargin;
+
+    // 只镜像胶片几何，照片和边字在各自的新位置正向绘制。
+    function drawOriented(draw) {
+      if (options.leaderDirection !== "right") return draw();
+      ctx.save();
+      ctx.translate(2 * stripX + stripW, 0);
+      ctx.scale(-1, 1);
+      draw();
+      ctx.restore();
+    }
+    const buildPath = (_context, pathX, pathY, pathW, pathH) =>
+      drawOriented(() => buildStripPath(pathX, pathY, pathW, pathH, rowInfo, options));
 
     FilmFrame135.beginStripSurface(
       ctx,
@@ -4049,17 +4079,15 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
       stripW,
       stripH,
       { ...options, tune: TUNE },
-      (_context, pathX, pathY, pathW, pathH) => buildStripPath(pathX, pathY, pathW, pathH, rowInfo, options),
+      buildPath,
     );
 
     if (rowInfo.leader) {
-      drawLeaderZone(stripX, y, stripH, options);
+      drawOriented(() => drawLeaderZone(stripX, y, stripH, options));
     }
 
-    const frameStartX = x + options.stripPadX;
-    const contentStartX = getRowContentStartX(frameStartX, rowInfo, options);
     items.forEach((item, index) => {
-      const frameX = getSlotX(contentStartX, index, options);
+      const frameX = slotX(index);
       const frameY = y + options.bandH;
       if (!isPreview && (frameX > bounds.x + bounds.width + 1 || frameX + options.slotW < bounds.x - 1)) return;
       const geometry = drawFrame(item, frameX, frameY, options, isPreview);
@@ -4077,7 +4105,7 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
 
     if (!rowInfo.trimmed) {
       for (let slot = rowInfo.count; slot < rowInfo.capacity; slot += 1) {
-        const frameX = getSlotX(contentStartX, slot, options);
+        const frameX = slotX(slot);
         const frameY = y + options.bandH;
         drawBlankFrame(frameX, frameY, options);
       }
@@ -4094,20 +4122,18 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
         : options.sprocketPitch;
       const sprocketOriginX = options.is120
         ? null
-        : frameStartX - options.edgeMarkGap / 2 + sprocketPitch / 2 - options.sprocketHoleW / 2;
+        : x + options.stripPadX - options.edgeMarkGap / 2 + sprocketPitch / 2 - options.sprocketHoleW / 2;
       // 透明背景：导出真实镂空，预览以棋盘格示意
       const sprocketHoleMode = options.backgroundMode === "transparent"
         ? (isPreview ? "checker" : "punch")
         : "fill";
       const sprocketOptions = { ...options, sprocketPitch, sprocketHoleMode };
       const [topZoneY, bottomZoneY] = FilmFrame135.sprocketZones(y, stripH, sprocketOptions);
-      drawSprockets(stripX, bottomZoneY, stripW, sprocketOptions, null, sprocketOriginX);
-      if (rowInfo.leader) {
-        const geo = leaderGeometry(stripX, y, stripH, options);
-        drawSprockets(stripX, topZoneY, stripW, sprocketOptions, geo.footX, sprocketOriginX);
-      } else {
-        drawSprockets(stripX, topZoneY, stripW, sprocketOptions, null, sprocketOriginX);
-      }
+      drawOriented(() => {
+        const footX = rowInfo.leader ? leaderGeometry(stripX, y, stripH, options).footX : null;
+        drawSprockets(stripX, bottomZoneY, stripW, sprocketOptions, null, sprocketOriginX);
+        drawSprockets(stripX, topZoneY, stripW, sprocketOptions, footX, sprocketOriginX);
+      });
     }
 
     if (options.showEdgeText && !simulated) {
@@ -4128,7 +4154,7 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
       stripW,
       stripH,
       { ...options, tune: TUNE },
-      (_context, pathX, pathY, pathW, pathH) => buildStripPath(pathX, pathY, pathW, pathH, rowInfo, options),
+      buildPath,
     );
   }
 
@@ -4280,12 +4306,10 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
     if (row < 0) row = layout.rows.length - 1;
     const rowInfo = layout.rows[row];
     const slot = dropIndex - rowInfo.start;
-    const rowX = getRowX(layout, row, options);
-    const frameStartX = rowX + options.stripPadX;
-    const contentStartX = getRowContentStartX(frameStartX, rowInfo, options);
-    const lineX = getSlotX(contentStartX, slot, options) - options.slotGap / 2;
+    const { slotX, dropX } = getRowGeometry(layout, row, options);
+    const lineX = dropX(slot);
     const frameY = (layout.contentY || 0) + options.sheetPad + row * (layout.stripH + options.rowGap) + options.bandH;
-    const geometry = getFrameExposureGeometry(getSlotX(contentStartX, slot, options), frameY, options);
+    const geometry = getFrameExposureGeometry(slotX(slot), frameY, options);
     const inset = Math.round(options.slotH * 0.06);
 
     ctx.save();
