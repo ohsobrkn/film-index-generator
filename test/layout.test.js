@@ -37,51 +37,65 @@ test("landscape keeps subpixel content inside the page, free uses the original l
   assert.equal(getExportRenderLayout(1, 1, "free", helpers), undefined);
 });
 
-function squareRoll(showInfoBlock) {
+function mediumRoll(showInfoBlock, format = "66") {
+  const square = format === "66";
   return {
-    getAdaptiveExportColumns: () => [3, 4, 5, 6],
-    getRenderOptions: (scale, columns) => ({
-      is120: true, columns, showInfoBlock, frameW: 420 * scale,
-      sheetPad: 13 * columns * scale, rowGap: 10 * columns * scale,
-    }),
-    computeLayout(count, { columns, frameW, sheetPad, rowGap, infoBlockMaxHeight }) {
+    getAdaptiveExportColumns: () => square ? [3, 4, 5, 6] : [2, 3, 4, 5],
+    getRenderOptions(scale, columns) {
+      const frameW = 420 * scale;
+      const frameH = square ? frameW : frameW / 1.5;
+      const stripW = columns * frameW + (columns - 1) * Math.round(frameH * 0.085) + 2 * Math.round(frameH * 0.05);
+      const spacingUnit = stripW / 6.37;
+      return {
+        is120: true, columns, showInfoBlock, frameW, stripW,
+        sheetPad: Math.round(spacingUnit * 0.18), rowGap: Math.round(spacingUnit * 0.14),
+      };
+    },
+    computeLayout(count, { columns, frameW, stripW, sheetPad, rowGap }) {
       const scale = frameW / 420;
       const rows = Array.from({ length: Math.ceil(count / columns) });
-      const canvasW = (columns * 456 + 6) * scale + 2 * sheetPad;
-      const stripH = 448 * scale;
-      const infoBlockRect = showInfoBlock
-        ? { h: Math.min(Math.round(canvasW * 220 / 1452), infoBlockMaxHeight ?? Infinity) }
-        : null;
-      const contentY = infoBlockRect ? infoBlockRect.h + rowGap : 0;
+      const canvasW = stripW + 2 * sheetPad;
+      const stripH = (square ? 448 : 300) * scale;
+      const h = Math.round(stripW * 1.02 / 6.37);
+      const contentY = showInfoBlock ? h + rowGap : 0;
+      const infoBlockRect = showInfoBlock ? { x: sheetPad, y: sheetPad - contentY, w: stripW, h } : null;
       const canvasH = Math.round(rows.length * stripH + (rows.length - 1) * rowGap + 2 * sheetPad) + contentY;
-      return { rows, stripH, canvasW, canvasH, contentY, infoBlockRect };
+      return { rows, stripH, stripW, outerMargin: 0, canvasW, canvasH, contentY, infoBlockRect };
     },
     scoreExportLayout: (o, content, page) => page.canvasW * page.canvasH / (content.canvasW * content.canvasH),
     isBetterExportLayout: (a, b) => a < b,
   };
 }
 
-test("6x6 portrait keeps a 3 by 4 roll intact and limits extra side padding at multiple scales", () => {
-  for (const scale of [1, 3, 16]) {
-    const { options, pageLayout: page } = getExportRenderLayout(12, scale, "a4-portrait", squareRoll(true));
-    assert.equal(options.columns, 3);
-    assert.equal(page.rows.length, 4);
-    assert.equal(page.stripH, 448 * scale);
-    assert.ok((page.contentX + options.sheetPad) / page.canvasW < 0.042);
-    assert.ok(page.infoBlockRect.h >= 176 * scale);
-    assert.ok(options.rowGap >= 15 * scale);
-    assert.equal(page.contentY, page.infoBlockRect.h + options.rowGap);
-    assert.equal(page.canvasH, 4 * page.stripH + 4 * options.rowGap + page.infoBlockRect.h + 2 * options.sheetPad);
-  }
-});
+for (const [format, count, columns, stripH] of [["66", 12, 3, 448], ["69", 8, 2, 300]]) {
+  test(`120 ${format} preserves the six-column 135 header proportions on tight A4 sheets`, () => {
+    for (const scale of [1, 2, 3, 16]) {
+      const { options, pageLayout: page } = getExportRenderLayout(count, scale, "a4-portrait", mediumRoll(true, format));
+      const block = page.infoBlockRect;
+      assert.equal(options.columns, columns);
+      assert.equal(page.rows.length, 4);
+      assert.equal(page.stripH, stripH * scale);
+      assert.ok(Math.abs(block.w - page.canvasW * 6.37 / 6.73) < 2);
+      assert.ok(Math.abs(block.h - page.canvasW * 1.02 / 6.73) < 1);
+      assert.equal(block.w, page.stripW);
+      assert.equal(block.x, options.sheetPad);
+      assert.ok(Math.abs(2 * (block.x + page.contentX) + block.w - page.canvasW) <= 1);
+      const top = page.contentY + block.y;
+      const firstRow = page.contentY + options.sheetPad;
+      const bottom = page.canvasH - firstRow - 4 * page.stripH - 3 * options.rowGap;
+      assert.ok(options.rowGap >= (format === "66" ? 15 : 10) * scale);
+      assert.equal(top + block.h + options.rowGap, firstRow);
+      assert.ok(top >= options.rowGap && Math.abs(top - bottom) <= 1);
+    }
+  });
+}
 
 test("120 A4 without a header leaves room between rows and adds columns only for a wide page", () => {
-  const portrait = getExportRenderLayout(12, 1, "a4-portrait", squareRoll(false));
+  const portrait = getExportRenderLayout(12, 1, "a4-portrait", mediumRoll(false));
   assert.equal(portrait.options.columns, 3);
-  assert.equal(portrait.options.infoBlockMaxHeight, undefined);
   assert.equal(portrait.pageLayout.infoBlockRect, null);
   assert.ok(portrait.options.rowGap > 0);
-  const landscape = getExportRenderLayout(12, 1, "a4-landscape", squareRoll(false));
+  const landscape = getExportRenderLayout(12, 1, "a4-landscape", mediumRoll(false));
   assert.ok(landscape.options.columns > 3);
   assert.ok(landscape.pageLayout.contentX <= landscape.options.sheetPad + 1);
   assert.equal(landscape.pageLayout.stripH, portrait.pageLayout.stripH);

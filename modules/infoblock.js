@@ -745,7 +745,6 @@
     }
     var base = baseFn();
     var blockH = Math.round((options.spacingUnit || options.frameW) * 1.02);
-    if (options.infoBlockMaxHeight) blockH = Math.min(blockH, options.infoBlockMaxHeight);
     if (options.infoBlockTemplate === "archive") {
       blockH = Math.min(blockH, Math.round((base.canvasW - 2 * options.sheetPad) / 5.3));
     }
