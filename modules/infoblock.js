@@ -744,24 +744,12 @@
       return undefined;
     }
     var base = baseFn();
-    var refBlockH = Math.round(options.frameW * 1.02);
-    var blockH = refBlockH;
-    var blockGap = options.rowGap;
-    if (options.is120) {
-      // 120 画幅画布更窄，按「同 frameW 下 135 六列布局的画布宽」等比收敛区块高度与间距
-      var tune = (rt() && rt().TUNE) || {};
-      var margin135 = options.frameW * (tune.margin135 || 0.02);
-      var px135 = options.frameW / 36;
-      var gap135 = Math.max(10, Math.round(px135 * 2));
-      var stripPad135 = Math.round(options.frameW * 0.085);
-      var canvasW135 = 6 * options.frameW + 5 * gap135 + stripPad135 * 2 + margin135 * 2 + options.sheetPad * 2;
-      blockH = Math.max(24, Math.min(refBlockH, Math.round((base.canvasW / canvasW135) * refBlockH)));
-      blockGap = Math.max(6, Math.round(blockH * (options.rowGap / refBlockH)));
-    }
+    var blockH = Math.round((options.spacingUnit || options.frameW) * 1.02);
+    if (options.infoBlockMaxHeight) blockH = Math.min(blockH, options.infoBlockMaxHeight);
     if (options.infoBlockTemplate === "archive") {
       blockH = Math.min(blockH, Math.round((base.canvasW - 2 * options.sheetPad) / 5.3));
     }
-    var contentY = blockH + blockGap;
+    var contentY = blockH + options.rowGap;
     return {
       rows: base.rows,
       stripW: base.stripW,

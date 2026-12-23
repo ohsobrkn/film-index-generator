@@ -2055,7 +2055,7 @@ const loupeFrameTag = document.getElementById("loupeFrameTag");
     } else if (format120) {
       columnsSelect.value = String(format.columns);
       columnsSelect.disabled = true;
-      columnsHint.textContent = `120 画幅固定每行 ${format.columns} 张`;
+      columnsHint.textContent = `120 预览每行 ${format.columns} 张，A4 导出自动适配`;
       columnsHint.hidden = false;
     } else if (wide135) {
       const capacity = get135WideCapacity(format);
@@ -3374,20 +3374,17 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
       ? Math.round(slotH * TUNE.gap120)
       : Math.max(10 * scale, Math.round(pxPerMm135 * 2));
     const minimumColumns = isHalfFrame && !isCroppedHalfFrame ? 4 : 2;
-    const requestedColumns = columnsOverride === null
-      ? Number(columnsSelect.value) || 6
-      : Number(columnsOverride);
+    const defaultColumns = is120 ? format.columns : Number(columnsSelect.value) || 6;
+    const requestedColumns = columnsOverride === null ? defaultColumns : Number(columnsOverride);
     const selectedColumns = clamp(requestedColumns, minimumColumns, 8);
     const normalSixFrameAreaW = 6 * baseFrameW + 5 * normalGap;
     const wideSlotW = Math.round(format.imageWidthMm * pxPerMm135);
     const slotW = isCroppedHalfFrame ? baseFrameW / 2 : isWide135 ? wideSlotW : baseFrameW;
     const slotCount = isCroppedHalfFrame
       ? 12
-      : is120
-        ? format.columns
-        : isWide135
-          ? Math.max(1, Math.floor((normalSixFrameAreaW + normalGap) / (slotW + normalGap)))
-          : selectedColumns;
+      : isWide135
+        ? Math.max(1, Math.floor((normalSixFrameAreaW + normalGap) / (slotW + normalGap)))
+        : selectedColumns;
     const slotGap = isCroppedHalfFrame
       ? (normalSixFrameAreaW - slotCount * slotW) / (slotCount - 1)
       : normalGap;
@@ -3435,8 +3432,11 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
       : isWide135
         ? Math.max(1, Math.floor((frameAreaW - leaderAdvance + slotGap) / (slotW + slotGap)))
         : Math.max(1, slotCount - 1);
-    const sheetPad = Math.round(baseFrameW * 0.18);
-    const rowGap = Math.round(baseFrameW * 0.14);
+    // 135 六列的整条宽度约为 6.37 个画幅（含五段帧隙和两端片基）。
+    // 120 每行张数较少，按整条宽度折算留白，不改变底片本身的尺寸。
+    const spacingUnit = is120 ? (frameAreaW + 2 * stripPadX) / 6.37 : baseFrameW;
+    const sheetPad = Math.round(spacingUnit * 0.18);
+    const rowGap = Math.round(spacingUnit * 0.14);
     // 每个片边编号覆盖的格数：半格每号跨两格（38mm 片距），其余一格一号
     const edgeMarkSpan = isCroppedHalfFrame ? 2 : 1;
 
@@ -3473,6 +3473,7 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
       stripPadX,
       sheetPad,
       rowGap,
+      spacingUnit,
       columns: slotCount,
       showEdgeText: hasEdgeText,
       showSprockets: showSprocketHoles,
@@ -3805,8 +3806,8 @@ html, body { margin: 0; padding: 0; background: #ffffff; }
   }
 
   function getAdaptiveExportColumns() {
-    if (isCroppedHalfFrameMode() || is120Format() || is135WideFormat()) return null;
-    const minimum = isHalfFrameMode() ? 4 : 2;
+    if (isCroppedHalfFrameMode() || is135WideFormat()) return null;
+    const minimum = is120Format() ? getFormat().columns : isHalfFrameMode() ? 4 : 2;
     return Array.from({ length: 9 - minimum }, (_, index) => minimum + index);
   }
 

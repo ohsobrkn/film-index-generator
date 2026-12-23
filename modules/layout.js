@@ -2,12 +2,12 @@
  * modules/layout.js — A4 页面比例的间距自适应（导出布局接管）
  *
  * 规则（以 1.2.0 导出观感为基准）：
- *   1. 页边距（sheetPad）与「当前比例」完全一致——不随 A4 竖向 / 横向放大，
- *      数值与视觉比例都保持当前比例的样子；
+ *   1. 同列数下保留「当前比例」的页边距（sheetPad），不参与 A4 余量分配；
  *   2. A4 页面多出来的纵向高度只由**元素间距**吸收：平摊到行与行之间、
  *      信息区块与首行之间（信息区块间距就是 rowGap，天然同步）；
  *      每处增量上限 0.5 × 帧宽（1.2.0 同款），单轮分配、不迭代累加；
- *   3. 内容极少、上限用尽时剩余空间交由页面居中。
+ *   3. 120 内容过高时先收紧行距、信息栏，仍有大幅侧边留白才尝试增加列数。
+ *   4. 内容极少、上限用尽时剩余空间交由页面居中。
  *
  * 衔接钩子：H6 getExportRenderLayout → 返回 { columnsOverride, options, contentLayout, pageLayout, score }
  *           preset 为 "free" 时返回 undefined，交回 1.3.0 原实现（预览仍走 free 布局，不受影响）。
@@ -50,22 +50,25 @@
     });
   }
 
-  /**
-   * 纵向余量分配原则（以 1.2.0 导出的观感为基准）：
-   *   1. **页边距固定**：sheetPad 一律保持「当前比例」下的值，不随页面比例放大，
-   *      因此任何画幅下页边距的数值与视觉比例都与当前比例完全一致；
-   *   2. **只让元素间距吸收余量**：A4 页面比内容高出来的部分，平摊到
-   *      「行与行之间」以及「信息区块与首行之间」（信息区块间距 = rowGap，天然同步），
-   *      每处增量上限 0.5 × 帧宽（沿用 1.2.0 的上限，稀疏内容不会被撑成孤岛）；
-   *   3. 单轮分配、不迭代累加；万一还有剩余（内容极少时）交由页面居中。
-   */
   function adaptSpacing(itemCount, scale, preset, columnsOverride, helpers) {
     var ratio = A4_RATIO[preset];
     var options = helpers.getRenderOptions(scale, columnsOverride);
     var content = helpers.computeLayout(itemCount, options);
-    // 先按「扩展成 A4 比例后仍未被填充的面积」评分：
-    // 这一步决定选几列（列数越多行越少、留白越多），
-    // 让内容本身就贴近 A4 纵横比的方案胜出 → 拉伸量最小，页边距与行距都保持原值
+    var gapSlots = content.rows.length - 1 + (options.showInfoBlock ? 1 : 0);
+    var overflow = content.canvasH - Math.floor(content.canvasW / ratio);
+    if (options.is120 && overflow > 0 && gapSlots > 0) {
+      // 整卷 120 常比 A4 更高。留出片条之间的间隔，信息栏最多缩小 20%。
+      var minGap = Math.round(options.sheetPad * 0.4);
+      var reduction = Math.min(options.rowGap - minGap, Math.ceil(overflow / gapSlots));
+      options = Object.assign({}, options, { rowGap: options.rowGap - reduction });
+      var remaining = overflow - reduction * gapSlots;
+      if (remaining > 0 && content.infoBlockRect) {
+        var height = content.infoBlockRect.h;
+        options.infoBlockMaxHeight = Math.max(Math.round(height * 0.8), height - remaining);
+      }
+      content = helpers.computeLayout(itemCount, options);
+    }
+    // 拉伸行距前按 A4 未填充面积评分，避免稀疏排版被视为铺满。
     var rawPage = pageSize(content.canvasW, content.canvasH, ratio);
     var rawLayout = Object.assign({}, content, {
       canvasW: rawPage.canvasW,
@@ -77,17 +80,14 @@
     var score = helpers.scoreExportLayout(options, content, rawLayout);
 
     var extraH = rawPage.canvasH - content.canvasH;
-    if (extraH > 1) {
-      // 可拉伸的间隙档位：行间空隙 + 信息区块与首行之间（页边距不参与）
-      var gapSlots = (content.rows.length - 1) + (options.showInfoBlock ? 1 : 0);
-      if (gapSlots > 0) {
-        var perGap = Math.min(extraH / gapSlots, options.frameW * MAX_GAP_FRAME_RATIO);
-        options = Object.assign({}, options, { rowGap: options.rowGap + perGap });
-        content = helpers.computeLayout(itemCount, options);
-      }
+    if (extraH > 1 && gapSlots > 0) {
+      var perGap = Math.min(extraH / gapSlots, options.frameW * MAX_GAP_FRAME_RATIO);
+      options = Object.assign({}, options, { rowGap: options.rowGap + perGap });
+      content = helpers.computeLayout(itemCount, options);
     }
 
     return {
+      columnsOverride: columnsOverride,
       options: options,
       contentLayout: content,
       pageLayout: toPageLayout(content, preset, ratio),
@@ -116,18 +116,12 @@
         : null;
       var columnChoices = candidates || [null];
       var best = null;
-      columnChoices.forEach(function (columnsOverride) {
+      for (var columnsOverride of columnChoices) {
         var built = adaptSpacing(itemCount, scale, preset, columnsOverride, helpers);
-        if (!best || helpers.isBetterExportLayout(built.score, best.score)) {
-          best = {
-            columnsOverride: columnsOverride,
-            options: built.options,
-            contentLayout: built.contentLayout,
-            pageLayout: built.pageLayout,
-            score: built.score
-          };
-        }
-      });
+        // 120 从默认列数起选第一个合适的分组。每侧额外留白限一个页边距，允许 1px 取整误差。
+        if (built.options.is120 && built.pageLayout.contentX <= built.options.sheetPad + 1) return built;
+        if (!best || helpers.isBetterExportLayout(built.score, best.score)) best = built;
+      }
       return best || undefined;
     },
 
